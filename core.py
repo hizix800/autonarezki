@@ -281,10 +281,16 @@ def shift_heat(heat, offset):
     return out or None
 
 
-def get_frame(video, t):
-    r = run([FFMPEG, "-v", "error", "-ss", str(t), "-i", video, "-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"],
-            capture_output=True)
-    return Image.open(io.BytesIO(r.stdout)).convert("RGB")
+def get_frame(video, t, max_width=640):
+    """Уменьшенный кадр для интерфейса; исходник для финального рендера не меняется."""
+    r = run([FFMPEG, "-v", "error", "-ss", str(t), "-i", video,
+             "-frames:v", "1", "-vf", f"scale='min({int(max_width)},iw)':-2",
+             "-f", "image2pipe", "-vcodec", "mjpeg", "-"], capture_output=True)
+    if not r.stdout:
+        raise RuntimeError("Не удалось получить кадр видео.")
+    with Image.open(io.BytesIO(r.stdout)) as frame:
+        frame.load()
+        return frame.convert("RGB")
 
 
 def _z(x):
@@ -318,7 +324,62 @@ def motion(path):
     return np.concatenate([[0], np.abs(np.diff(f, axis=0)).mean(1)])
 
 
-def find_moments(video, clips, L, gap, use_motion, log, heat=None):
+_WHISPER_HIGHLIGHT_LOCK = threading.Lock()
+
+
+def _get_whisper_model(model_name="tiny"):
+    """Кеш одной модели на имя; int8 и два CPU-потока ограничивают расход ресурсов."""
+    from faster_whisper import WhisperModel
+    global _WHISPER_MODEL_CACHE
+    if "_WHISPER_MODEL_CACHE" not in globals():
+        _WHISPER_MODEL_CACHE = {}
+    if model_name not in _WHISPER_MODEL_CACHE:
+        _WHISPER_MODEL_CACHE[model_name] = WhisperModel(
+            model_name, device="cpu", compute_type="int8",
+            cpu_threads=max(1, min(2, os.cpu_count() or 1)), num_workers=1
+        )
+    return _WHISPER_MODEL_CACHE[model_name]
+
+
+def _whisper_highlight_signal(video, log):
+    """Лёгкий речевой сигнал Whisper tiny для ранжирования моментов."""
+    try:
+        import faster_whisper
+    except Exception as ex:
+        raise RuntimeError("Для AI-анализа речи установи faster-whisper: " + str(ex))
+    log("AI: распознаю речь Whisper tiny (экономный режим)...")
+    with _WHISPER_HIGHLIGHT_LOCK:
+        model = _get_whisper_model("tiny")
+        segments, _ = model.transcribe(
+            video, vad_filter=True, beam_size=1, best_of=1,
+            temperature=0, condition_on_previous_text=False
+        )
+        bins = []
+        markers = ("ах", "вау", "нет", "да", "что", "как", "почему", "серьёзно", "жесть",
+                   "ого", "лол", "хаха", "ха-ха", "не может", "капец", "вот это", "побед", "проиг")
+        for seg in segments:
+            text = (seg.text or "").lower().strip()
+            if not text:
+                continue
+            words = len(text.split())
+            marker_hits = sum(1 for word in markers if word in text)
+            punctuation = text.count("!") + 0.6 * text.count("?")
+            density = words / max(0.5, float(seg.end) - float(seg.start))
+            value = min(5.0, density / 4.0) + marker_hits * 1.4 + punctuation * 0.8
+            bins.append((max(0, int(seg.start)), max(1, int(seg.end) + 1), value))
+            if CANCEL.is_set():
+                raise RuntimeError("AI-анализ остановлен.")
+    if not bins:
+        log("AI: речь не распознана; продолжаю по звуку и движению.")
+        return np.zeros(0, dtype=np.float32)
+    signal = np.zeros(max(b for _, b, _ in bins), dtype=np.float32)
+    for a, b, value in bins:
+        signal[a:b] = np.maximum(signal[a:b], value)
+    log("AI: речевые фрагменты добавлены в оценку моментов.")
+    return signal
+
+
+def find_moments(video, clips, L, gap, use_motion, log, heat=None, use_ai=False):
     log("Анализирую звук...")
     rms = audio_rms(video)
     if len(rms) == 0:
@@ -333,6 +394,11 @@ def find_moments(video, clips, L, gap, use_motion, log, heat=None):
         if len(m):
             n = min(len(score), len(m))
             score = score[:n] + 0.5 * _z(_smooth(m[:n], 3))
+    if use_ai:
+        speech = _whisper_highlight_signal(video, log)
+        if len(speech):
+            n = min(len(score), len(speech))
+            score[:n] += 0.65 * _z(_smooth(speech[:n], 3))
     if heat:
         log("Учитываю «самые пересматриваемые моменты» YouTube.")
         hv = np.zeros(len(score), dtype=np.float32)
@@ -396,8 +462,10 @@ def build_cmd(video, st, ln, out, bottom, o, cap=None, bottom_ss=0, subtitles=No
             ["-f", "lavfi", "-i", f"color=c=0x15171c:s={CW}x{bot_h}:r=30"])
     if cap:
         cmd += ["-loop", "1", "-i", cap[0]]
-    cmd += ["-filter_complex", g, "-map", video_map, "-map", "0:a?", "-t", str(ln), "-r", "30", "-c:v", "libx264",
-            "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
+    cmd += ["-filter_complex_threads", "2", "-filter_complex", g, "-map", video_map,
+            "-map", "0:a?", "-t", str(ln), "-r", "30", "-c:v", "libx264",
+            "-preset", "veryfast", "-crf", "23", "-threads", "2",
+            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
             "-movflags", "+faststart", out]
     return cmd
 
@@ -468,13 +536,9 @@ def transcribe_clip(video, start, length, log, language="auto"):
         from faster_whisper import WhisperModel
     except ImportError as e:
         raise RuntimeError("Для умных субтитров не установлен faster-whisper. Обнови приложение до MAXIMUM.") from e
-    model_name = os.environ.get("NAREZKI_WHISPER_MODEL", "small")
-    log(f"Распознаю речь (Whisper {model_name})...")
-    global _WHISPER_MODEL
-    try:
-        model = _WHISPER_MODEL
-    except NameError:
-        model = _WHISPER_MODEL = WhisperModel(model_name, device="cpu", compute_type="int8")
+    model_name = os.environ.get("NAREZKI_WHISPER_MODEL", "tiny")
+    log(f"Распознаю речь (Whisper {model_name}, экономный режим)...")
+    model = _get_whisper_model(model_name)
     lang = None if language == "auto" else language
     audio_part = os.path.join(WORK, f"whisper_{int(start*1000)}_{int(length*1000)}.wav")
     run([FFMPEG, "-y", "-v", "error", "-ss", str(start), "-t", str(length), "-i", video, "-vn", "-ac", "1", "-ar", "16000", audio_part], check=True)
@@ -557,10 +621,24 @@ def make_preview(video, st, o, text, choice, log, secs=5):
     r = run(build_cmd(video, st, secs, out, bottom, o, make_cap(text, o, "pv"), ss), capture_output=True, text=True, errors="replace")
     if r.returncode:
         raise RuntimeError(r.stderr[-300:])
-    for f in glob.glob(os.path.join(WORK, "pv_*.png")):
-        os.remove(f)
-    run([FFMPEG, "-y", "-v", "error", "-i", out, "-vf", "fps=12,scale=270:480", os.path.join(WORK, "pv_%03d.png")])
-    return [Image.open(p).convert("RGB") for p in sorted(glob.glob(os.path.join(WORK, "pv_*.png")))]
+    for f in glob.glob(os.path.join(WORK, "pv_*.png")) + glob.glob(os.path.join(WORK, "pv_*.jpg")):
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+    run([FFMPEG, "-y", "-v", "error", "-i", out,
+         "-vf", "fps=8,scale=216:384", "-threads", "1",
+         os.path.join(WORK, "pv_%03d.jpg")])
+    frames = []
+    for p in sorted(glob.glob(os.path.join(WORK, "pv_*.jpg"))):
+        with Image.open(p) as frame:
+            frame.load()
+            frames.append(frame.convert("RGB"))
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+    return frames
 
 
 def selftest(video, out, asmr):
