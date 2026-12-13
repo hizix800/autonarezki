@@ -1,4 +1,6 @@
 imageio-ffmpeg
-yt-dlp
+yt-dlp[default]
+yt-dlp-ejs
 numpy
 Pillow
+customtkinter
