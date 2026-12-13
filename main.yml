@@ -49,7 +49,7 @@ jobs:
           pyinstaller --noconfirm --clean --onefile --windowed
           --name NarezkiStreamov
           --collect-all imageio_ffmpeg --collect-all yt_dlp
-          --collect-all yt_dlp_ejs --collect-all customtkinter
+          --collect-all yt_dlp_ejs --collect-all customtkinter --collect-all faster_whisper --collect-all ctranslate2 --collect-all tokenizers
           --hidden-import PIL._tkinter_finder
           --add-data "fonts;fonts" --add-data "bin;bin" main.py
 
@@ -59,7 +59,7 @@ jobs:
           pyinstaller --noconfirm --clean --onefile --windowed
           --name NarezkiStreamov
           --collect-all imageio_ffmpeg --collect-all yt_dlp
-          --collect-all yt_dlp_ejs --collect-all customtkinter
+          --collect-all yt_dlp_ejs --collect-all customtkinter --collect-all faster_whisper --collect-all ctranslate2 --collect-all tokenizers
           --hidden-import PIL._tkinter_finder
           --add-data "fonts:fonts" --add-data "bin:bin" main.py
 

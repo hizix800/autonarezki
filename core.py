@@ -325,6 +325,8 @@ def find_moments(video, clips, L, gap, use_motion, log, heat=None):
         raise RuntimeError("В видео не найдена аудиодорожка. Для автоматического поиска моментов нужен звук.")
     a = _smooth(rms, 3)
     score = _z(a) + 0.7 * _z(a - _smooth(a, 31))
+    # Virality heuristic: favor energetic, dynamic audio without claiming guaranteed virality.
+    score = score + 0.25 * _z(np.maximum(0, a - np.percentile(a, 60)))
     if use_motion:
         log("Анализирую движение (долго на длинных записях)...")
         m = motion(video)
@@ -356,7 +358,7 @@ def find_moments(video, clips, L, gap, use_motion, log, heat=None):
     return res
 
 
-def build_cmd(video, st, ln, out, bottom, o, cap=None, bottom_ss=0):
+def build_cmd(video, st, ln, out, bottom, o, cap=None, bottom_ss=0, subtitles=None):
     top_h = int(CH * o["top_ratio"]) // 2 * 2
     bot_h = CH - top_h
     cam_on = o["cam_pos"] != "off"
@@ -384,12 +386,17 @@ def build_cmd(video, st, ln, out, bottom, o, cap=None, bottom_ss=0):
         g += f"[v0][2:v]overlay=(W-w)/2:{cap[1]}[v]"
     else:
         g += "[v0]null[v]"
+    if subtitles:
+        g += ";[v]subtitles='" + subtitle_filter_path(subtitles) + "'[vsub]"
+        video_map = "[vsub]"
+    else:
+        video_map = "[v]"
     cmd = [FFMPEG, "-y", "-v", "error", "-ss", str(st), "-t", str(ln), "-i", video]
     cmd += (["-stream_loop", "-1", "-ss", f"{bottom_ss:.2f}", "-i", bottom] if bottom else
             ["-f", "lavfi", "-i", f"color=c=0x15171c:s={CW}x{bot_h}:r=30"])
     if cap:
         cmd += ["-loop", "1", "-i", cap[0]]
-    cmd += ["-filter_complex", g, "-map", "[v]", "-map", "0:a?", "-t", str(ln), "-r", "30", "-c:v", "libx264",
+    cmd += ["-filter_complex", g, "-map", video_map, "-map", "0:a?", "-t", str(ln), "-r", "30", "-c:v", "libx264",
             "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "160k",
             "-movflags", "+faststart", out]
     return cmd
@@ -455,6 +462,55 @@ def make_cap(text, o, tag):
     return png, cap_y(im.height, o["cap_pos"])
 
 
+def transcribe_clip(video, start, length, log, language="auto"):
+    """Распознаёт речь для субтитров. Модель faster-whisper загружается при первом запуске."""
+    try:
+        from faster_whisper import WhisperModel
+    except ImportError as e:
+        raise RuntimeError("Для умных субтитров не установлен faster-whisper. Обнови приложение до MAXIMUM.") from e
+    model_name = os.environ.get("NAREZKI_WHISPER_MODEL", "small")
+    log(f"Распознаю речь (Whisper {model_name})...")
+    global _WHISPER_MODEL
+    try:
+        model = _WHISPER_MODEL
+    except NameError:
+        model = _WHISPER_MODEL = WhisperModel(model_name, device="cpu", compute_type="int8")
+    lang = None if language == "auto" else language
+    audio_part = os.path.join(WORK, f"whisper_{int(start*1000)}_{int(length*1000)}.wav")
+    run([FFMPEG, "-y", "-v", "error", "-ss", str(start), "-t", str(length), "-i", video, "-vn", "-ac", "1", "-ar", "16000", audio_part], check=True)
+    segments, _ = model.transcribe(audio_part, language=lang, vad_filter=True, beam_size=3)
+    result = []
+    for seg in segments:
+        a, b = max(0.0, seg.start), min(length, seg.end)
+        text = (seg.text or "").strip()
+        if b > a and text:
+            result.append((a, b, text))
+        if CANCEL.is_set():
+            raise RuntimeError("Создание роликов остановлено.")
+    try:
+        os.remove(audio_part)
+    except OSError:
+        pass
+    return result
+
+
+def write_srt(segments, path):
+    def stamp(t):
+        ms = int(max(0, t) * 1000)
+        h, ms = divmod(ms, 3600000)
+        m, ms = divmod(ms, 60000)
+        sec, ms = divmod(ms, 1000)
+        return f"{h:02d}:{m:02d}:{sec:02d},{ms:03d}"
+    with open(path, "w", encoding="utf-8") as f:
+        for i, (a, b, txt) in enumerate(segments, 1):
+            f.write(f"{i}\n{stamp(a)} --> {stamp(b)}\n{txt}\n\n")
+
+
+def subtitle_filter_path(path):
+    # FFmpeg filter syntax needs escaping for drive letters, backslashes and quotes.
+    return os.path.abspath(path).replace("\\", "/").replace(":", r"\\:").replace("'", r"\\'")
+
+
 def render(video, moments, idxs, o, log):
     os.makedirs(o["out_dir"], exist_ok=True)
     sel = list(o.get("bg_sel") or [MY])
@@ -465,6 +521,14 @@ def render(video, moments, idxs, o, log):
         st, ln, _ = moments[k]
         out = os.path.join(o["out_dir"], f"clip_{k+1}_{hms(st).replace(':', '-')}.mp4")
         cap = make_cap(clip_text(o, k), o, k)
+        srt = None
+        if o.get("auto_subtitles"):
+            parts = transcribe_clip(video, st, ln, log, o.get("subtitle_language", "auto"))
+            if parts:
+                srt = os.path.join(WORK, f"subs_{k}.srt")
+                write_srt(parts, srt)
+            else:
+                log("Речь не распознана — ролик будет без субтитров.")
         try:
             bottom, ss = pick_bottom(random.choice(sel), o, ln, k, log)
         except Exception as e:
@@ -473,7 +537,7 @@ def render(video, moments, idxs, o, log):
         if CANCEL.is_set():
             raise RuntimeError("Создание роликов остановлено.")
         log(f"Собираю ролик {k+1}: с {hms(st)} ...")
-        r = run(build_cmd(video, st, ln, out, bottom, o, cap, ss), capture_output=True, text=True, errors="replace")
+        r = run(build_cmd(video, st, ln, out, bottom, o, cap, ss, srt), capture_output=True, text=True, errors="replace")
         if CANCEL.is_set():
             raise RuntimeError("Создание роликов остановлено.")
         if r.returncode:

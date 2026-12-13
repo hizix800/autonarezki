@@ -72,6 +72,8 @@ class App(ctk.CTk):
         self.v_asmr = tk.StringVar(value=os.path.join(HOME, "asmr"))
         self.v_out = tk.StringVar(value=os.path.join(HOME, "clips"))
         self.v_motion = tk.BooleanVar(value=False)
+        self.v_auto_subs = tk.BooleanVar(value=False)
+        self.v_sub_lang = tk.StringVar(value="Авто")
         for v in (self.v_cap_all, self.v_size, self.v_pos, self.v_outline, self.v_font, self.v_camw, self.v_top):
             v.trace_add("write", lambda *a: self._changed())
 
@@ -214,6 +216,11 @@ class App(ctk.CTk):
         self.sec.set("45")
         self.sec.pack(side="left", padx=8)
         ctk.CTkCheckBox(c3, text="Учитывать движение в кадре (медленнее)", variable=self.v_motion, fg_color=ACC, hover_color=ACC_H, font=self.F).pack(anchor="w", padx=18, pady=4)
+        ctk.CTkCheckBox(c3, text="MAXIMUM: автоматически распознать и добавить субтитры", variable=self.v_auto_subs, fg_color=ACC, hover_color=ACC_H, font=self.F).pack(anchor="w", padx=18, pady=4)
+        lf = ctk.CTkFrame(c3, fg_color="transparent")
+        lf.pack(anchor="w", padx=18, pady=(0, 8))
+        ctk.CTkLabel(lf, text="Язык речи:", font=self.FS, text_color=MUTE).pack(side="left", padx=(0, 8))
+        ctk.CTkOptionMenu(lf, variable=self.v_sub_lang, values=["Авто", "Русский", "English"], width=130, fg_color=CARD2, button_color=CARD2).pack(side="left")
         self.b_find = self.btn(c3, "Найти лучшие моменты", self.on_find, accent=True)
         self.b_find.pack(anchor="w", padx=18, pady=(6, 10))
         self.busy_btns.append(self.b_find)
@@ -655,7 +662,7 @@ class App(ctk.CTk):
             for w in (c, th, info):
                 w.bind("<Button-1>", lambda ev, k=i: self._select(k))
         self._select(0) if self.moments else None
-        self.log(f"Найдено моментов: {len(self.moments)}. Нажми на карточку, чтобы увидеть её в предпросмотре.")
+        self.log(f"Найдено моментов: {len(self.moments)}. Оценка учитывает звуковую активность и динамику. Отметь несколько карточек для пакетной нарезки.")
 
     def _select(self, i):
         self.cur_idx = i
@@ -690,7 +697,9 @@ class App(ctk.CTk):
     def _opts(self):
         o = self.design_opts()
         o.update({"asmr_dir": self.v_asmr.get(), "out_dir": self.v_out.get(), "cap_mode": CAP_MODES[self.v_cap_mode.get()],
-                  "cap_all": self.v_cap_all.get(), "captions": dict(self.captions), "bg_sel": sorted(self.bg_sel)})
+                  "cap_all": self.v_cap_all.get(), "captions": dict(self.captions), "bg_sel": sorted(self.bg_sel),
+                  "auto_subtitles": self.v_auto_subs.get(),
+                  "subtitle_language": {"Авто": "auto", "Русский": "ru", "English": "en"}.get(self.v_sub_lang.get(), "auto")})
         return o
 
     def on_render(self):
