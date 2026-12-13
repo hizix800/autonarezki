@@ -142,7 +142,7 @@ def deno_path():
 
 
 def ydl_opts(**extra):
-    o = {"noplaylist": True, "ffmpeg_location": FFMPEG, "quiet": True, "no_warnings": True, "merge_output_format": "mp4"}
+    o = {"noplaylist": True, "ffmpeg_location": FFMPEG, "quiet": True, "no_warnings": True, "noprogress": True, "merge_output_format": "mp4"}
     p = deno_path()
     if p:
         o["js_runtimes"] = {"deno": {"path": p}}
@@ -168,8 +168,12 @@ def download(url, start, end, max_h, log):
     """Скачать видео или стрим (YouTube, Twitch, Kick…). Возвращает (файл, карта пересмотров YouTube или None)."""
     from yt_dlp import YoutubeDL
     from yt_dlp.utils import download_range_func
-    for f in glob.glob(os.path.join(WORK, "stream.*")):
-        os.remove(f)
+    import time, shutil
+    run_dir = os.path.join(WORK, f"dl_{int(time.time() * 1000)}")
+    os.makedirs(run_dir, exist_ok=True)
+    for d in glob.glob(os.path.join(WORK, "dl_*")):
+        if d != run_dir:
+            shutil.rmtree(d, ignore_errors=True)
     last = [-10]
 
     def hook(d):
@@ -180,7 +184,7 @@ def download(url, start, end, max_h, log):
                 if p >= last[0] + 10:
                     last[0] = p
                     log(f"Скачивание: {p}%")
-    opts = ydl_opts(format=f"bv*[height<={max_h}]+ba/b[height<={max_h}]/b", outtmpl=os.path.join(WORK, "stream.%(ext)s"), progress_hooks=[hook])
+    opts = ydl_opts(format=f"bv*[height<={max_h}]+ba/b[height<={max_h}]/b", outtmpl=os.path.join(run_dir, "stream.%(ext)s"), progress_hooks=[hook], nopart=True, retries=10, file_access_retries=20)
     s, e = parse_t(start), parse_t(end)
     if s is not None or e is not None:
         opts["download_ranges"] = download_range_func(None, [(s or 0, e or 10 ** 7)])
@@ -190,7 +194,7 @@ def download(url, start, end, max_h, log):
             info = y.extract_info(url, download=True)
     except Exception as ex:
         raise RuntimeError(explain(ex))
-    files = [f for f in glob.glob(os.path.join(WORK, "stream.*")) if not f.endswith((".part", ".ytdl"))]
+    files = [f for f in glob.glob(os.path.join(run_dir, "stream.*")) if not f.endswith((".part", ".ytdl"))]
     if not files:
         raise RuntimeError("Не удалось скачать. Проверь ссылку: видео должно открываться без входа в аккаунт.")
     return files[0], shift_heat((info or {}).get("heatmap"), s or 0)
@@ -315,7 +319,7 @@ def download_library(url, folder, log):
     """Скачать ролик по ссылке (YouTube и др.) в папку с видео для низа."""
     from yt_dlp import YoutubeDL
     os.makedirs(folder, exist_ok=True)
-    opts = ydl_opts(format="bv*[height<=720]+ba/b[height<=720]/b", outtmpl=os.path.join(folder, "%(title).70s [%(id)s].%(ext)s"))
+    opts = ydl_opts(format="bv*[height<=720]+ba/b[height<=720]/b", outtmpl=os.path.join(folder, "%(title).70s [%(id)s].%(ext)s"), nopart=True, retries=10, file_access_retries=20)
     try:
         with YoutubeDL(opts) as y:
             info = y.extract_info(url, download=True)
