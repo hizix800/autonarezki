@@ -1,0 +1,39 @@
+name: build
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  build:
+    strategy:
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Prepare fonts
+        shell: bash
+        run: |
+          mkdir -p fonts
+          mv *.ttf fonts/ || true
+      - name: Get Deno (needed for YouTube)
+        shell: bash
+        run: |
+          mkdir -p bin
+          if [ "$RUNNER_OS" = "Windows" ]; then U=deno-x86_64-pc-windows-msvc.zip; else U=deno-aarch64-apple-darwin.zip; fi
+          curl -fsSL -o deno.zip "https://github.com/denoland/deno/releases/latest/download/$U"
+          python -c "import zipfile; zipfile.ZipFile('deno.zip').extractall('bin')"
+      - run: pip install -r requirements.txt pyinstaller
+      - name: Build (Windows)
+        if: runner.os == 'Windows'
+        run: pyinstaller --noconfirm --onefile --windowed --name NarezkiStreamov --collect-all imageio_ffmpeg --collect-all yt_dlp --collect-all yt_dlp_ejs --collect-all customtkinter --hidden-import PIL._tkinter_finder --add-data "fonts;fonts" --add-data "bin;bin" main.py
+      - name: Build (macOS)
+        if: runner.os == 'macOS'
+        run: pyinstaller --noconfirm --onefile --windowed --name NarezkiStreamov --collect-all imageio_ffmpeg --collect-all yt_dlp --collect-all yt_dlp_ejs --collect-all customtkinter --hidden-import PIL._tkinter_finder --add-data "fonts:fonts" --add-data "bin:bin" main.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NarezkiStreamov-${{ matrix.os }}
+          path: dist/*

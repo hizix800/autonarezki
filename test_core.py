@@ -38,6 +38,16 @@ class CoreHelpersTests(unittest.TestCase):
         signal = [1.0, 2.0, 3.0]
         self.assertEqual(len(core._smooth(signal, 31)), len(signal))
 
+    def test_normalize_scores_relative_scale(self):
+        self.assertEqual(core.normalize_scores([2, 4, 6]), [0.0, 50.0, 100.0])
+
+    def test_normalize_scores_equal_values(self):
+        self.assertEqual(core.normalize_scores([3, 3]), [50.0, 50.0])
+
+    def test_russian_keyboard_layout(self):
+        self.assertEqual(core.russian_layout_to_latin("руддщ"), "hello")
+        self.assertEqual(core.russian_layout_to_latin("https://"), "https://")
+
 
 if __name__ == "__main__":
     unittest.main()

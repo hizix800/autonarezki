@@ -26,6 +26,26 @@ M = 30
 MY = "__my__"
 
 
+def russian_layout_to_latin(text):
+    """Преобразует набранный в русской раскладке текст по клавишам QWERTY."""
+    source = "ёйцукенгшщзхъфывапролджэячсмитьбю."
+    target = "`qwertyuiop[]asdfghjkl;'zxcvbnm,./"
+    mapping = dict(zip(source, target))
+    mapping.update({k.upper(): v.upper() for k, v in zip(source, target)})
+    return "".join(mapping.get(ch, ch) for ch in text)
+
+
+def normalize_scores(values):
+    """Нормализует относительные оценки выбранных моментов в шкалу 0–100."""
+    vals = [float(v) for v in values]
+    if not vals:
+        return []
+    lo, hi = min(vals), max(vals)
+    if hi - lo < 1e-9:
+        return [50.0] * len(vals)
+    return [round(100.0 * (v - lo) / (hi - lo), 1) for v in vals]
+
+
 def load_font(name, size):
     fn, w = FONTS.get(name, FONTS["Montserrat"])
     # В исходном проекте шрифты могут лежать в корне или в fonts/.
@@ -356,7 +376,10 @@ def _whisper_highlight_signal(video, log):
         )
         bins = []
         markers = ("ах", "вау", "нет", "да", "что", "как", "почему", "серьёзно", "жесть",
-                   "ого", "лол", "хаха", "ха-ха", "не может", "капец", "вот это", "побед", "проиг")
+                   "ого", "лол", "хаха", "ха-ха", "не может", "капец", "вот это", "побед", "проиг",
+                   "невероятно", "офигеть", "обалдеть", "чего", "погодите", "смотрите", "ура",
+                   "wow", "omg", "no way", "what", "really", "let's go", "insane", "crazy",
+                   "unbelievable", "holy", "haha", "lol", "gg", "clutch")
         for seg in segments:
             text = (seg.text or "").lower().strip()
             if not text:
@@ -416,12 +439,14 @@ def find_moments(video, clips, L, gap, use_motion, log, heat=None, use_ai=False)
             picked.append(int(i))
         if len(picked) >= clips:
             break
-    res = []
+    raw = []
     for i in picked:
         p = i + int(np.argmax(score[i:i + L]))
-        res.append((max(0, p - int(0.4 * L)), L, float(ws[i] / L)))
-    res.sort(key=lambda t: -t[2])
-    return res
+        raw.append((max(0, p - int(0.4 * L)), L, float(ws[i] / L)))
+    raw.sort(key=lambda t: -t[2])
+    # Это относительный рейтинг внутри текущего видео, а не прогноз просмотров.
+    normalized = normalize_scores([item[2] for item in raw])
+    return [(st, ln, normalized[i]) for i, (st, ln, _) in enumerate(raw)]
 
 
 def build_cmd(video, st, ln, out, bottom, o, cap=None, bottom_ss=0, subtitles=None):

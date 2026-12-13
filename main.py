@@ -39,6 +39,8 @@ class App(ctk.CTk):
         self.tiles, self.lib_cache, self.anim_frames = {}, {}, {}
         self.bg_sel = {"Шарик и кольца"}
         self.busy_btns = []
+        self._task_running = False
+        self._frame_request = 0
         self.F = ctk.CTkFont(size=14)
         self.FB = ctk.CTkFont(size=15, weight="bold")
         self.FT = ctk.CTkFont(size=22, weight="bold")
@@ -46,6 +48,10 @@ class App(ctk.CTk):
         self._vars()
         self.v_ai = tk.BooleanVar(value=True)
         self._ui()
+        # Колесо мыши работает над всей областью прокрутки, а не только над полосой.
+        self.bind_all("<MouseWheel>", self._on_mousewheel, add="+")
+        self.bind_all("<Button-4>", self._on_mousewheel, add="+")
+        self.bind_all("<Button-5>", self._on_mousewheel, add="+")
         self.log("Вставь ссылку на видео или стрим с YouTube, Twitch или Kick и нажми «Скачать».")
         self.show("search")
         self.after(150, self.update_preview)
@@ -202,6 +208,37 @@ class App(ctk.CTk):
             font=self.FS, text_color=MUTE, wraplength=270)
         self.pv_hint.pack(padx=12, pady=(2, 10))
 
+    def _on_mousewheel(self, event):
+        """Прокручивает ближайшую CTkScrollableFrame под указателем мыши."""
+        widget = self.winfo_containing(event.x_root, event.y_root)
+        while widget is not None and widget is not self:
+            if isinstance(widget, ctk.CTkScrollableFrame):
+                if getattr(event, "num", None) == 4:
+                    step = -3
+                elif getattr(event, "num", None) == 5:
+                    step = 3
+                else:
+                    delta = getattr(event, "delta", 0)
+                    step = -1 * (1 if delta > 0 else -1) * max(1, abs(int(delta / 120)))
+                widget._parent_canvas.yview_scroll(step, "units")
+                return "break"
+            widget = getattr(widget, "master", None)
+        return None
+
+    def _url_keyboard_layout(self, event):
+        """Позволяет печатать URL, даже если активна русская раскладка."""
+        if not event.char or event.state & 0x4:  # Ctrl/комбинации оставляем Tk
+            return None
+        mapped = core.russian_layout_to_latin(event.char)
+        if mapped == event.char:
+            return None
+        try:
+            self.url.delete("sel.first", "sel.last")
+        except tk.TclError:
+            pass
+        self.url.insert("insert", mapped)
+        return "break"
+
     def show(self, key):
         for k, (host, _) in self.pages.items():
             host.grid() if k == key else host.grid_remove()
@@ -213,6 +250,7 @@ class App(ctk.CTk):
         c = self.card(p, "1. Видео или стрим по ссылке")
         self.url = ctk.CTkEntry(c, placeholder_text="Ссылка на видео или стрим: YouTube, Twitch, Kick…", height=42, corner_radius=12, fg_color=CARD2, border_width=0)
         self.url.pack(fill="x", padx=18, pady=(0, 8))
+        self.url.bind("<KeyPress>", self._url_keyboard_layout)
         ctk.CTkCheckBox(c, text="AI-анализ речи (Whisper tiny) — точнее ищет яркие реплики",
                         variable=self.v_ai, fg_color=ACC, hover_color=ACC_H,
                         text_color=MUTE, font=self.FS).pack(anchor="w", padx=18, pady=(0, 10))
@@ -503,14 +541,15 @@ class App(ctk.CTk):
             messagebox.showinfo("Просмотр", "Сначала скачай видео на вкладке «Поиск и нарезка».")
             return
         o = self._opts()
-        if self.cur_idx is not None and self.moments:
-            st = self.moments[self.cur_idx][0]
-        else:
-            st = min(60, max(0, duration(self.video) / 2))
+        video = self.video
+        selected_start = self.moments[self.cur_idx][0] if self.cur_idx is not None and self.moments else None
         text = core.clip_text(o, self.cur_idx if self.cur_idx is not None else -1)
         choice = sorted(self.bg_sel)[0] if len(self.bg_sel) == 1 else __import__("random").choice(sorted(self.bg_sel))
         self.log("Собираю пробный ролик (5 секунд)...")
-        self.bg(lambda: make_preview(self.video, st, o, text, choice, self._lg), self._start_play)
+        def job():
+            st = selected_start if selected_start is not None else min(60, max(0, duration(video) / 2))
+            return make_preview(video, st, o, text, choice, self._lg)
+        self.bg(job, self._start_play)
 
     def _start_play(self, frames):
         self.play = [ImageTk.PhotoImage(f) for f in frames]
@@ -558,11 +597,24 @@ class App(ctk.CTk):
         if not self.video:
             return
         try:
-            t = float(self.t_frame.get())
+            t = max(0.0, float(self.t_frame.get()))
         except ValueError:
-            t = 60
-        t = min(t, max(0, duration(self.video) - 2))
-        self._set_frame(get_frame(self.video, t))
+            messagebox.showinfo("Кадр", "Укажи время в секундах, например 90.")
+            return
+        video = self.video
+        self._frame_request += 1
+        request_id = self._frame_request
+        def load():
+            length = duration(video)
+            at = min(t, max(0, length - 2))
+            return get_frame(video, at)
+        self.log("Загружаю кадр для предпросмотра...")
+        self.bg(load, lambda frame: self._frame_loaded(request_id, frame))
+
+    def _frame_loaded(self, request_id, frame):
+        if request_id != self._frame_request:
+            return
+        self._set_frame(frame)
         self._changed()
 
     # ---------- задачи
@@ -579,6 +631,10 @@ class App(ctk.CTk):
         self.log("Останавливаю...")
 
     def bg(self, fn, done):
+        if self._task_running:
+            self.log("Подожди: предыдущая операция ещё выполняется. Её можно остановить кнопкой «Стоп».")
+            return False
+        self._task_running = True
         core.CANCEL.clear()
         self.b_stop.configure(state="normal")
         for b in self.busy_btns:
@@ -604,6 +660,7 @@ class App(ctk.CTk):
                     continue
                 self.bar.stop()
                 self.bar.set(0)
+                self._task_running = False
                 self.b_stop.configure(state="disabled")
                 for b in self.busy_btns:
                     b.configure(state="normal")
@@ -653,7 +710,9 @@ class App(ctk.CTk):
                 self.log("Укажи в полях «С» и «До» нужный отрезок и нажми «Скачать» снова.")
                 return
         self.log("Скачиваю...")
-        self.bg(lambda: download(url, self.start.get(), self.end.get(), self.height.get(), self._lg), self._downloaded)
+        # Считываем значения Tk в главном потоке: рабочий поток не должен обращаться к виджетам.
+        start_text, end_text, height = self.start.get(), self.end.get(), self.height.get()
+        self.bg(lambda: download(url, start_text, end_text, height, self._lg), self._downloaded)
 
     def on_open_file(self):
         p = filedialog.askopenfilename(title="Выбери видео", filetypes=[("Видео", "*.mp4 *.mkv *.mov *.webm *.avi *.ts"), ("Все файлы", "*.*")])
@@ -661,22 +720,30 @@ class App(ctk.CTk):
             self._downloaded((p, None))
 
     def _downloaded(self, r):
-        path, self.heat = r
+        path, heat = r
+        self.video, self.heat = path, heat
         if self.heat:
             self.log("YouTube подсказал самые пересматриваемые места, они учтутся при поиске моментов.")
-        self.video = path
-        self.log(f"Готово: длительность {hms(duration(path))}")
-        self.show_frame()
+        self.log("Подготавливаю кадр для предпросмотра в фоне...")
+        # duration() и get_frame() запускают FFmpeg; не выполняем их в UI-потоке.
+        self.bg(lambda: (duration(path), get_frame(path, 1)), self._video_ready)
+
+    def _video_ready(self, result):
+        video_duration, frame = result
+        self.log(f"Готово: длительность {hms(video_duration)}")
+        self._set_frame(frame)
+        self._changed()
 
     def on_find(self):
         if not self.video:
             messagebox.showinfo("Моменты", "Сначала скачай видео.")
             return
         n, L, m = int(self.n_clips.get()), int(self.sec.get()), self.v_motion.get()
+        video, heat, use_ai = self.video, self.heat, self.v_ai.get()
 
         def job():
-            res = find_moments(self.video, n, L, 60, m, self._lg, self.heat, use_ai=self.v_ai.get())
-            return res, [get_frame(self.video, st + 0.4 * ln) for st, ln, _ in res]
+            res = find_moments(video, n, L, 60, m, self._lg, heat, use_ai=use_ai)
+            return res, [get_frame(video, st + 0.4 * ln) for st, ln, _ in res]
         self.bg(job, self._found)
 
     def _found(self, r):
@@ -698,7 +765,7 @@ class App(ctk.CTk):
             th.grid(row=0, column=1, padx=6, pady=8, rowspan=2)
             info = ctk.CTkLabel(c, text=f"№{i+1}   с {hms(st)}   ({ln} с)", font=self.FB, text_color=TXT, anchor="w")
             info.grid(row=0, column=2, sticky="w", padx=8, pady=(10, 0))
-            ctk.CTkLabel(c, text=f"оценка {sc:.2f}", font=self.FS, text_color=MUTE, anchor="w").grid(row=1, column=2, sticky="w", padx=8)
+            ctk.CTkLabel(c, text=f"Оценка момента: {sc:.0f}/100 · относительный рейтинг", font=self.FS, text_color=MUTE, anchor="w").grid(row=1, column=2, sticky="w", padx=8)
             e = ctk.CTkEntry(c, placeholder_text="Надпись для этого ролика", width=260, height=36, corner_radius=10, fg_color=CARD, border_width=0)
             e.grid(row=0, column=3, rowspan=2, padx=12)
             e.bind("<KeyRelease>", lambda ev, k=i, en=e: self._cap_typed(k, en))
@@ -707,7 +774,7 @@ class App(ctk.CTk):
             for w in (c, th, info):
                 w.bind("<Button-1>", lambda ev, k=i: self._select(k))
         self._select(0) if self.moments else None
-        self.log(f"Найдено моментов: {len(self.moments)}. Оценка учитывает звук, движение и, если включено, речевые сигналы Whisper AI. Отметь несколько карточек для пакетной нарезки.")
+        self.log(f"Найдено моментов: {len(self.moments)}. Оценка 0–100 показывает относительную силу моментов только в этом видео; это не прогноз просмотров. Учитываются звук, движение и, если включено, речевые сигналы Whisper. Отметь нужные карточки для пакетной нарезки.")
 
     def _select(self, i):
         self.cur_idx = i
@@ -753,7 +820,8 @@ class App(ctk.CTk):
             messagebox.showinfo("Ролики", "Сначала скачай видео, найди моменты и отметь нужные галочками.")
             return
         o = self._opts()
-        self.bg(lambda: render(self.video, self.moments, idxs, o, self._lg), lambda r: self.log(f"Готово! Собрано роликов: {len(r)}. Они в папке роликов."))
+        video, moments = self.video, list(self.moments)
+        self.bg(lambda: render(video, moments, idxs, o, self._lg), lambda r: self.log(f"Готово! Собрано роликов: {len(r)}. Они в папке роликов."))
 
 
 if __name__ == "__main__":
