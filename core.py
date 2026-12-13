@@ -28,7 +28,13 @@ MY = "__my__"
 
 def load_font(name, size):
     fn, w = FONTS.get(name, FONTS["Montserrat"])
-    ft = ImageFont.truetype(os.path.join(BASE, "fonts", fn), int(size))
+    # В исходном проекте шрифты могут лежать в корне или в fonts/.
+    # В собранном приложении PyInstaller они находятся в _MEIPASS/fonts.
+    candidates = (os.path.join(BASE, "fonts", fn), os.path.join(BASE, fn))
+    font_path = next((p for p in candidates if os.path.isfile(p)), None)
+    if font_path is None:
+        raise FileNotFoundError(f"Не найден шрифт {fn}. Проверь папку fonts.")
+    ft = ImageFont.truetype(font_path, int(size))
     if w:
         try:
             ft.set_variation_by_axes([w])
@@ -114,17 +120,70 @@ def hms(s):
 
 
 def parse_t(s):
+    """Преобразовать секунды, MM:SS или HH:MM:SS в секунды."""
     s = (s or "").strip()
     if not s:
         return None
-    p = [float(x) for x in s.split(":")]
-    return sum(v * 60 ** i for i, v in enumerate(reversed(p)))
+    parts = s.split(":")
+    if len(parts) > 3 or any(not part.strip() for part in parts):
+        raise ValueError("Неверный формат времени")
+    try:
+        values = [float(part) for part in parts]
+    except ValueError as ex:
+        raise ValueError("Время должно содержать только числа и двоеточия") from ex
+    if any(v < 0 for v in values) or any(v >= 60 for v in values[1:]):
+        raise ValueError("Минуты и секунды должны быть от 0 до 59")
+    return sum(v * 60 ** i for i, v in enumerate(reversed(values)))
 
 
 def duration(path):
     r = run([FFMPEG, "-hide_banner", "-i", path], capture_output=True, text=True, errors="replace")
     m = re.search(r"Duration:\s*(\d+):(\d+):([\d.]+)", r.stderr)
     return int(m[1]) * 3600 + int(m[2]) * 60 + float(m[3]) if m else 0.0
+
+
+import threading
+CANCEL = threading.Event()
+
+
+def kill_ffmpeg():
+    """Остановить ffmpeg, запущенные этой программой (скачивание, сборка)."""
+    import psutil
+    try:
+        for p in psutil.Process().children(recursive=True):
+            try:
+                if "ffmpeg" in p.name().lower():
+                    p.kill()
+            except Exception:
+                pass
+    except Exception:
+        pass
+
+
+def kill_orphans():
+    """Убрать зависшие ffmpeg этой программы, не затрагивая другие приложения."""
+    import psutil
+    work_marker = os.path.normcase(os.path.abspath(WORK))
+    for p in psutil.process_iter(["name", "cmdline"]):
+        try:
+            name = (p.info["name"] or "").lower()
+            cmdline = os.path.normcase(" ".join(p.info.get("cmdline") or []))
+            if "ffmpeg" in name and p.pid != os.getpid() and work_marker in cmdline:
+                p.kill()
+        except (psutil.NoSuchProcess, psutil.AccessDenied, psutil.ZombieProcess, OSError):
+            pass
+
+
+def probe(url):
+    """Узнать длительность и название по ссылке, ничего не скачивая."""
+    from yt_dlp import YoutubeDL
+    try:
+        with YoutubeDL(ydl_opts(skip_download=True)) as y:
+            info = y.extract_info(url, download=False)
+    except Exception as ex:
+        raise RuntimeError(explain(ex))
+    info = info or {}
+    return float(info.get("duration") or 0), info.get("title") or "", bool(info.get("is_live"))
 
 
 def deno_path():
@@ -141,8 +200,13 @@ def deno_path():
     return shutil.which("deno")
 
 
+PROXY = ""
+
+
 def ydl_opts(**extra):
     o = {"noplaylist": True, "ffmpeg_location": FFMPEG, "quiet": True, "no_warnings": True, "noprogress": True, "merge_output_format": "mp4"}
+    if PROXY.strip():
+        o["proxy"] = PROXY.strip()
     p = deno_path()
     if p:
         o["js_runtimes"] = {"deno": {"path": p}}
@@ -159,6 +223,9 @@ def explain(e):
         return "YouTube отказал в скачивании (ошибка 403). Обычно помогает обновить программу до свежей версии: YouTube часто меняется."
     if "private video" in low or "video unavailable" in low or "not available" in low:
         return "Видео недоступно: оно приватное, удалено или закрыто для твоей страны."
+    if "getaddrinfo failed" in low or "failed to resolve" in low or "name or service not known" in low or "timed out" in low:
+        return ("Нет связи с сайтом (компьютер не может открыть его адрес). Проверь интернет и открой этот сайт в браузере. "
+                "Если в браузере он тоже не открывается, значит его блокирует сеть: включи VPN на весь компьютер или впиши прокси на вкладке «Общее».")
     if "javascript runtime" in low or "deno" in low:
         return "Для YouTube не хватает встроенного модуля (Deno). Скачай свежую версию программы."
     return s[-400:]
@@ -177,6 +244,8 @@ def download(url, start, end, max_h, log):
     last = [-10]
 
     def hook(d):
+        if CANCEL.is_set():
+            raise RuntimeError("cancelled")
         if d.get("status") == "downloading":
             tot = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
             if tot:
@@ -186,6 +255,8 @@ def download(url, start, end, max_h, log):
                     log(f"Скачивание: {p}%")
     opts = ydl_opts(format=f"bv*[height<={max_h}]+ba/b[height<={max_h}]/b", outtmpl=os.path.join(run_dir, "stream.%(ext)s"), progress_hooks=[hook], nopart=True, retries=10, file_access_retries=20)
     s, e = parse_t(start), parse_t(end)
+    if s is not None and e is not None and e <= s:
+        raise ValueError("Время «До» должно быть больше времени «С».")
     if s is not None or e is not None:
         opts["download_ranges"] = download_range_func(None, [(s or 0, e or 10 ** 7)])
         opts["force_keyframes_at_cuts"] = True
@@ -193,6 +264,8 @@ def download(url, start, end, max_h, log):
         with YoutubeDL(opts) as y:
             info = y.extract_info(url, download=True)
     except Exception as ex:
+        if CANCEL.is_set():
+            raise RuntimeError("Скачивание остановлено.")
         raise RuntimeError(explain(ex))
     files = [f for f in glob.glob(os.path.join(run_dir, "stream.*")) if not f.endswith((".part", ".ytdl"))]
     if not files:
@@ -219,7 +292,12 @@ def _z(x):
 
 
 def _smooth(x, k):
-    return np.convolve(x, np.ones(k) / k, mode="same")
+    """Сгладить сигнал, не меняя длину даже на коротких видео."""
+    x = np.asarray(x)
+    if x.size == 0:
+        return x
+    k = max(1, min(int(k), len(x)))
+    return np.convolve(x, np.ones(k, dtype=np.float32) / k, mode="same")
 
 
 def audio_rms(path, sr=4000):
@@ -233,27 +311,36 @@ def audio_rms(path, sr=4000):
 def motion(path):
     raw = run([FFMPEG, "-v", "error", "-i", path, "-an", "-vf", "fps=1,scale=64:36,format=gray", "-f", "rawvideo", "-"],
               capture_output=True).stdout
-    f = np.frombuffer(raw, dtype=np.uint8).reshape(-1, 36 * 64).astype(np.float32)
+    f = np.frombuffer(raw, dtype=np.uint8)
+    if f.size == 0:
+        return np.zeros(0, dtype=np.float32)
+    f = f.reshape(-1, 36 * 64).astype(np.float32)
     return np.concatenate([[0], np.abs(np.diff(f, axis=0)).mean(1)])
 
 
 def find_moments(video, clips, L, gap, use_motion, log, heat=None):
     log("Анализирую звук...")
-    a = _smooth(audio_rms(video), 3)
+    rms = audio_rms(video)
+    if len(rms) == 0:
+        raise RuntimeError("В видео не найдена аудиодорожка. Для автоматического поиска моментов нужен звук.")
+    a = _smooth(rms, 3)
     score = _z(a) + 0.7 * _z(a - _smooth(a, 31))
     if use_motion:
         log("Анализирую движение (долго на длинных записях)...")
         m = motion(video)
-        n = min(len(score), len(m))
-        score = score[:n] + 0.5 * _z(_smooth(m[:n], 3))
+        if len(m):
+            n = min(len(score), len(m))
+            score = score[:n] + 0.5 * _z(_smooth(m[:n], 3))
     if heat:
         log("Учитываю «самые пересматриваемые моменты» YouTube.")
         hv = np.zeros(len(score), dtype=np.float32)
         for hs, he, val in heat:
             hv[int(hs):int(np.ceil(he))] = val
         score = score + 1.3 * _z(_smooth(hv, 5))
+    if len(score) < 2:
+        raise RuntimeError("Видео слишком короткое для автоматического поиска моментов.")
     if len(score) <= L:
-        L = max(5, len(score) - 1)
+        L = max(1, len(score) - 1)
     ws = np.convolve(score, np.ones(L), mode="valid")
     picked = []
     for i in np.argsort(-ws):
@@ -373,6 +460,8 @@ def render(video, moments, idxs, o, log):
     sel = list(o.get("bg_sel") or [MY])
     done = []
     for k in idxs:
+        if CANCEL.is_set():
+            raise RuntimeError("Создание роликов остановлено.")
         st, ln, _ = moments[k]
         out = os.path.join(o["out_dir"], f"clip_{k+1}_{hms(st).replace(':', '-')}.mp4")
         cap = make_cap(clip_text(o, k), o, k)
@@ -381,8 +470,12 @@ def render(video, moments, idxs, o, log):
         except Exception as e:
             log(f"Низ не получился ({e}), будет тёмный фон.")
             bottom, ss = None, 0
+        if CANCEL.is_set():
+            raise RuntimeError("Создание роликов остановлено.")
         log(f"Собираю ролик {k+1}: с {hms(st)} ...")
         r = run(build_cmd(video, st, ln, out, bottom, o, cap, ss), capture_output=True, text=True, errors="replace")
+        if CANCEL.is_set():
+            raise RuntimeError("Создание роликов остановлено.")
         if r.returncode:
             log("Ошибка сборки: " + r.stderr[-400:])
         else:
@@ -393,6 +486,8 @@ def render(video, moments, idxs, o, log):
 
 def make_preview(video, st, o, text, choice, log, secs=5):
     """Короткий пробный ролик в маленьком размере: список кадров для показа в окне."""
+    if CANCEL.is_set():
+        raise RuntimeError("Предпросмотр остановлен.")
     bottom, ss = pick_bottom(choice, o, secs, "pv", log)
     out = os.path.join(WORK, "preview.mp4")
     r = run(build_cmd(video, st, secs, out, bottom, o, make_cap(text, o, "pv"), ss), capture_output=True, text=True, errors="replace")

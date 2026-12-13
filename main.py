@@ -6,7 +6,7 @@ from tkinter import filedialog, messagebox
 import customtkinter as ctk
 from PIL import Image, ImageTk, ImageDraw
 import core
-from core import (HOME, MY, POSITIONS, OUTLINES, FONTS, hms, duration, download, get_frame, find_moments, render,
+from core import (probe, parse_t, HOME, MY, POSITIONS, OUTLINES, FONTS, hms, duration, download, get_frame, find_moments, render,
                   make_preview, compose_preview, download_library, library)
 import anims
 
@@ -49,6 +49,13 @@ class App(ctk.CTk):
         self.after(150, self.update_preview)
         self.after(350, self._build_gallery)
         self.after(100, self._pump)
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
+        threading.Thread(target=core.kill_orphans, daemon=True).start()
+
+    def on_close(self):
+        core.CANCEL.set()
+        core.kill_ffmpeg()
+        self.destroy()
 
     # ---------- переменные
     def _vars(self):
@@ -129,9 +136,14 @@ class App(ctk.CTk):
 
         lg = ctk.CTkFrame(main, fg_color=CARD, corner_radius=16)
         lg.grid(row=1, column=0, sticky="ew", pady=(12, 0))
-        self.bar = ctk.CTkProgressBar(lg, mode="indeterminate", progress_color=ACC, fg_color=CARD2, height=6)
-        self.bar.pack(fill="x", padx=14, pady=(12, 4))
+        top = ctk.CTkFrame(lg, fg_color="transparent")
+        top.pack(fill="x", padx=14, pady=(10, 2))
+        self.bar = ctk.CTkProgressBar(top, mode="indeterminate", progress_color=ACC, fg_color=CARD2, height=6)
+        self.bar.pack(side="left", fill="x", expand=True, padx=(0, 10))
         self.bar.set(0)
+        self.b_stop = ctk.CTkButton(top, text="⏹ Остановить", width=120, height=30, corner_radius=10, font=self.FS, fg_color=CARD2,
+                                    hover_color="#2e3348", text_color=TXT, state="disabled", command=self.on_cancel)
+        self.b_stop.pack(side="right")
         self.logbox = ctk.CTkTextbox(lg, height=96, fg_color="transparent", text_color=MUTE, font=self.FS)
         self.logbox.pack(fill="x", padx=8, pady=(0, 8))
 
@@ -174,6 +186,7 @@ class App(ctk.CTk):
         self.b_dl = self.btn(f, "Скачать", self.on_download, accent=True)
         self.b_dl.pack(side="right")
         self.busy_btns.append(self.b_dl)
+        self.btn(f, "📁 Свой файл", self.on_open_file, width=120).pack(side="right", padx=8)
 
         c2 = self.card(p, "2. Где на стриме вебка")
         ctk.CTkLabel(c2, text="Потяни мышкой рамку вокруг вебки на кадре.", font=self.FS, text_color=MUTE).pack(anchor="w", padx=18)
@@ -381,6 +394,13 @@ class App(ctk.CTk):
             ctk.CTkEntry(f, textvariable=var, height=38, corner_radius=10, fg_color=CARD2, border_width=0).pack(side="left", fill="x", expand=True)
             self.btn(f, "Выбрать…", lambda v=var: self._pick(v), height=38).pack(side="left", padx=(8, 0))
         ctk.CTkFrame(c, height=10, fg_color="transparent").pack()
+        c = self.card(p, "Сеть")
+        ctk.CTkLabel(c, text="Нужно, только если YouTube не открывается без VPN. Пример: socks5://127.0.0.1:1080 (адрес даёт твой VPN или прокси).",
+                     font=self.FS, text_color=MUTE, wraplength=640, justify="left").pack(anchor="w", padx=18)
+        self.v_proxy = tk.StringVar()
+        self.v_proxy.trace_add("write", lambda *a: setattr(core, "PROXY", self.v_proxy.get()))
+        ctk.CTkEntry(c, textvariable=self.v_proxy, placeholder_text="Прокси (необязательно)", height=38, corner_radius=10, fg_color=CARD2,
+                     border_width=0).pack(fill="x", padx=18, pady=(6, 14))
         c = self.card(p, "О программе")
         ctk.CTkLabel(c, text="Стрим сверху, анимации или твои видео снизу, вебка и надпись где нужно.\nВсе файлы хранятся у тебя на компьютере.",
                      font=self.F, text_color=MUTE, justify="left").pack(anchor="w", padx=18, pady=(0, 14))
@@ -504,7 +524,14 @@ class App(ctk.CTk):
     def _lg(self, s):
         self.q.put(("log", s))
 
+    def on_cancel(self):
+        core.CANCEL.set()
+        core.kill_ffmpeg()
+        self.log("Останавливаю...")
+
     def bg(self, fn, done):
+        core.CANCEL.clear()
+        self.b_stop.configure(state="normal")
         for b in self.busy_btns:
             b.configure(state="disabled")
         self.bar.configure(mode="indeterminate")
@@ -526,6 +553,7 @@ class App(ctk.CTk):
                     continue
                 self.bar.stop()
                 self.bar.set(0)
+                self.b_stop.configure(state="disabled")
                 for b in self.busy_btns:
                     b.configure(state="normal")
                 if k == "err":
@@ -542,8 +570,44 @@ class App(ctk.CTk):
         if not url:
             messagebox.showinfo("Ссылка", "Вставь ссылку на видео или стрим")
             return
+        self.log("Проверяю ссылку...")
+        self.bg(lambda: probe(url), lambda info: self._after_probe(url, info))
+
+    def _after_probe(self, url, info):
+        dur, title, live = info
+        try:
+            s, e = parse_t(self.start.get()), parse_t(self.end.get())
+        except ValueError:
+            messagebox.showinfo("Время", "Время нужно писать так: 1:30:00 или 12:30")
+            return
+        if live:
+            messagebox.showinfo("Прямой эфир", "Похоже, это идёт прямой эфир. Дождись конца стрима и вставь ссылку на запись.")
+            return
+        if s is not None and e is not None and e <= s:
+            messagebox.showinfo("Время", "Время «До» должно быть больше времени «С».")
+            return
+        if dur and s is not None and s >= dur:
+            messagebox.showinfo("Время", "Начало отрезка находится за пределами видео.")
+            return
+        if dur and e is not None and e > dur:
+            messagebox.showinfo("Время", f"Конец отрезка не может быть позже длительности видео ({hms(dur)}).")
+            return
+        if dur:
+            self.log(f"Найдено: «{title[:70]}», длительность {hms(dur)}")
+        part = ((e if e is not None else dur) - (s or 0)) if dur else 0
+        if part > 5400:
+            gb = part / 3600 * 2.5
+            if not messagebox.askyesno("Длинное видео", f"Это около {hms(part)} видео: скачать придётся примерно {gb:.0f} ГБ, и это займёт много времени.\n\n"
+                                       "Лучше указать нужный кусок в полях «С» и «До». Скачать всё равно?"):
+                self.log("Укажи в полях «С» и «До» нужный отрезок и нажми «Скачать» снова.")
+                return
         self.log("Скачиваю...")
         self.bg(lambda: download(url, self.start.get(), self.end.get(), self.height.get(), self._lg), self._downloaded)
+
+    def on_open_file(self):
+        p = filedialog.askopenfilename(title="Выбери видео", filetypes=[("Видео", "*.mp4 *.mkv *.mov *.webm *.avi *.ts"), ("Все файлы", "*.*")])
+        if p:
+            self._downloaded((p, None))
 
     def _downloaded(self, r):
         path, self.heat = r
