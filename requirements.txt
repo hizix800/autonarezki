@@ -4,3 +4,4 @@ yt-dlp-ejs
 numpy
 Pillow
 customtkinter
+psutil

@@ -1,0 +1,687 @@
+# -*- coding: utf-8 -*-
+"""Нарезки со стримов: интерфейс."""
+import os, sys, queue, threading, subprocess
+import tkinter as tk
+from tkinter import filedialog, messagebox
+import customtkinter as ctk
+from PIL import Image, ImageTk, ImageDraw
+import core
+from core import (probe, parse_t, HOME, MY, POSITIONS, OUTLINES, FONTS, hms, duration, download, get_frame, find_moments, render,
+                  make_preview, compose_preview, download_library, library)
+import anims
+
+BG, SIDE, CARD, CARD2 = "#0d0f15", "#11131a", "#171a24", "#222636"
+ACC, ACC_H, TXT, MUTE = "#ff4f8b", "#ff75a5", "#eef0f7", "#8b94aa"
+CAP_MODES = {"Своя для каждого клипа": "per", "Одна для всех": "all", "Нет": "none"}
+STREAM_MODES = {"Целиком": "fit", "На всю часть": "fill"}
+
+
+class App(ctk.CTk):
+    def __init__(self):
+        ctk.set_appearance_mode("dark")
+        super().__init__(fg_color=BG)
+        self.title("Нарезки со стримов")
+        self.geometry("1340x860")
+        self.minsize(1200, 760)
+        self.q = queue.Queue()
+        self.video = None
+        self.moments, self.m_frames, self.m_vars, self.m_cards, self.m_entries = [], [], [], [], []
+        self.captions, self.cap_all, self.cur_idx = {}, "", None
+        self.stream_img = None
+        self.heat = None
+        self.rect = (0.75, 0.72, 0.25, 0.28)
+        self.img = None
+        self.pv_w, self.pv_h = 270, 480
+        self.play = None
+        self._pv_job = None
+        self.keep = []
+        self.tiles, self.lib_cache, self.anim_frames = {}, {}, {}
+        self.bg_sel = {"Шарик и кольца"}
+        self.busy_btns = []
+        self.F = ctk.CTkFont(size=14)
+        self.FB = ctk.CTkFont(size=15, weight="bold")
+        self.FT = ctk.CTkFont(size=22, weight="bold")
+        self.FS = ctk.CTkFont(size=12)
+        self._vars()
+        self._ui()
+        self.log("Вставь ссылку на видео или стрим с YouTube, Twitch или Kick и нажми «Скачать».")
+        self.show("search")
+        self.after(150, self.update_preview)
+        self.after(350, self._build_gallery)
+        self.after(100, self._pump)
+        self.protocol("WM_DELETE_WINDOW", self.on_close)
+        threading.Thread(target=core.kill_orphans, daemon=True).start()
+
+    def on_close(self):
+        core.CANCEL.set()
+        core.kill_ffmpeg()
+        self.destroy()
+
+    # ---------- переменные
+    def _vars(self):
+        self.v_cap_mode = tk.StringVar(value="Своя для каждого клипа")
+        self.v_cap_all = tk.StringVar()
+        self.v_size = tk.DoubleVar(value=88)
+        self.v_pos = tk.DoubleVar(value=10)
+        self.v_outline = tk.StringVar(value="Красный")
+        self.v_font = tk.StringVar(value="Montserrat")
+        self.v_cam = tk.StringVar(value="Снизу справа (стрима)")
+        self.v_camw = tk.DoubleVar(value=380)
+        self.v_top = tk.DoubleVar(value=0.5)
+        self.v_stream = tk.StringVar(value="Целиком")
+        self.v_asmr = tk.StringVar(value=os.path.join(HOME, "asmr"))
+        self.v_out = tk.StringVar(value=os.path.join(HOME, "clips"))
+        self.v_motion = tk.BooleanVar(value=False)
+        for v in (self.v_cap_all, self.v_size, self.v_pos, self.v_outline, self.v_font, self.v_camw, self.v_top):
+            v.trace_add("write", lambda *a: self._changed())
+
+    # ---------- каркас
+    def card(self, parent, title=None, pad=(0, 12)):
+        f = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=16)
+        f.pack(fill="x", pady=pad)
+        if title:
+            ctk.CTkLabel(f, text=title, font=self.FB, text_color=TXT).pack(anchor="w", padx=18, pady=(14, 6))
+        return f
+
+    def btn(self, parent, text, cmd, accent=False, **kw):
+        b = ctk.CTkButton(parent, text=text, command=cmd, corner_radius=12, height=kw.pop("height", 40), font=self.FB if accent else self.F,
+                          fg_color=ACC if accent else CARD2, hover_color=ACC_H if accent else "#2e3348", text_color="white" if accent else TXT, **kw)
+        return b
+
+    def row(self, parent, label, w=150):
+        f = ctk.CTkFrame(parent, fg_color="transparent")
+        f.pack(fill="x", padx=18, pady=4)
+        ctk.CTkLabel(f, text=label, width=w, anchor="w", font=self.F, text_color=MUTE).pack(side="left")
+        return f
+
+    def slider(self, parent, label, var, lo, hi):
+        f = self.row(parent, label)
+        ctk.CTkSlider(f, from_=lo, to=hi, variable=var, progress_color=ACC, button_color=ACC, button_hover_color=ACC_H,
+                      fg_color=CARD2).pack(side="left", fill="x", expand=True)
+
+    def _ui(self):
+        self.grid_columnconfigure(1, weight=1)
+        self.grid_rowconfigure(0, weight=1)
+        side = ctk.CTkFrame(self, width=210, corner_radius=0, fg_color=SIDE)
+        side.grid(row=0, column=0, sticky="ns")
+        side.grid_propagate(False)
+        ctk.CTkLabel(side, text="✂  Нарезки", font=self.FT, text_color=TXT).pack(anchor="w", padx=22, pady=(26, 0))
+        ctk.CTkLabel(side, text="со стримов в 9:16", font=self.FS, text_color=MUTE).pack(anchor="w", padx=24, pady=(0, 22))
+        self.nav = {}
+        for key, txt in (("search", "🔎   Поиск и нарезка"), ("design", "🎨   Оформление"), ("bg", "🎬   Фон снизу"), ("general", "⚙   Общее")):
+            b = ctk.CTkButton(side, text=txt, anchor="w", height=44, corner_radius=12, font=self.F, fg_color="transparent",
+                              hover_color=CARD2, text_color=TXT, command=lambda k=key: self.show(k))
+            b.pack(fill="x", padx=12, pady=2)
+            self.nav[key] = b
+        self.b_render = self.btn(side, "✂   Собрать ролики", self.on_render, accent=True, height=50)
+        self.b_render.pack(side="bottom", fill="x", padx=14, pady=18)
+        self.busy_btns.append(self.b_render)
+        self.btn(side, "📂  Открыть папку", self.open_out, height=38).pack(side="bottom", fill="x", padx=14)
+
+        main = ctk.CTkFrame(self, fg_color="transparent")
+        main.grid(row=0, column=1, sticky="nsew", padx=14, pady=14)
+        main.grid_columnconfigure(0, weight=1)
+        main.grid_rowconfigure(0, weight=1)
+        self.pages = {}
+        for key, scroll in (("search", True), ("design", True), ("bg", True), ("general", False)):
+            host = ctk.CTkFrame(main, fg_color="transparent")
+            host.grid(row=0, column=0, sticky="nsew")
+            inner = ctk.CTkScrollableFrame(host, fg_color="transparent") if scroll else ctk.CTkFrame(host, fg_color="transparent")
+            inner.pack(fill="both", expand=True)
+            self.pages[key] = (host, inner)
+        self._page_search(self.pages["search"][1])
+        self._page_design(self.pages["design"][1])
+        self._page_bg(self.pages["bg"][1])
+        self._page_general(self.pages["general"][1])
+
+        lg = ctk.CTkFrame(main, fg_color=CARD, corner_radius=16)
+        lg.grid(row=1, column=0, sticky="ew", pady=(12, 0))
+        top = ctk.CTkFrame(lg, fg_color="transparent")
+        top.pack(fill="x", padx=14, pady=(10, 2))
+        self.bar = ctk.CTkProgressBar(top, mode="indeterminate", progress_color=ACC, fg_color=CARD2, height=6)
+        self.bar.pack(side="left", fill="x", expand=True, padx=(0, 10))
+        self.bar.set(0)
+        self.b_stop = ctk.CTkButton(top, text="⏹ Остановить", width=120, height=30, corner_radius=10, font=self.FS, fg_color=CARD2,
+                                    hover_color="#2e3348", text_color=TXT, state="disabled", command=self.on_cancel)
+        self.b_stop.pack(side="right")
+        self.logbox = ctk.CTkTextbox(lg, height=96, fg_color="transparent", text_color=MUTE, font=self.FS)
+        self.logbox.pack(fill="x", padx=8, pady=(0, 8))
+
+        prev = ctk.CTkFrame(self, width=330, fg_color=CARD, corner_radius=20)
+        prev.grid(row=0, column=2, sticky="ns", padx=(0, 14), pady=14)
+        prev.grid_propagate(False)
+        ctk.CTkLabel(prev, text="Предпросмотр", font=self.FB, text_color=TXT).pack(pady=(16, 8))
+        fr = ctk.CTkFrame(prev, fg_color="#07080b", corner_radius=16)
+        fr.pack(padx=24)
+        self.pv = tk.Label(fr, bg="#07080b", bd=0, width=self.pv_w, height=self.pv_h)
+        self.pv.pack(padx=6, pady=6)
+        self.pv.bind("<Button-1>", self._pv_drag)
+        self.pv.bind("<B1-Motion>", self._pv_drag)
+        self.b_play = self.btn(prev, "▶   Смотреть, как получится", self.on_play, accent=True)
+        self.b_play.pack(fill="x", padx=24, pady=(14, 4))
+        self.busy_btns.append(self.b_play)
+        self.pv_hint = ctk.CTkLabel(prev, text="Надпись можно двигать мышкой.\nПробный ролик занимает 5 секунд.", font=self.FS, text_color=MUTE)
+        self.pv_hint.pack()
+
+    def show(self, key):
+        for k, (host, _) in self.pages.items():
+            host.grid() if k == key else host.grid_remove()
+        for k, b in self.nav.items():
+            b.configure(fg_color=ACC if k == key else "transparent")
+
+    # ---------- страница: поиск
+    def _page_search(self, p):
+        c = self.card(p, "1. Видео или стрим по ссылке")
+        self.url = ctk.CTkEntry(c, placeholder_text="Ссылка на видео или стрим: YouTube, Twitch, Kick…", height=42, corner_radius=12, fg_color=CARD2, border_width=0)
+        self.url.pack(fill="x", padx=18, pady=(0, 8))
+        f = ctk.CTkFrame(c, fg_color="transparent")
+        f.pack(fill="x", padx=18, pady=(0, 14))
+        self.start = ctk.CTkEntry(f, placeholder_text="С (чч:мм:сс)", width=130, height=38, corner_radius=10, fg_color=CARD2, border_width=0)
+        self.end = ctk.CTkEntry(f, placeholder_text="До", width=110, height=38, corner_radius=10, fg_color=CARD2, border_width=0)
+        self.start.pack(side="left")
+        self.end.pack(side="left", padx=8)
+        self.height = ctk.CTkOptionMenu(f, values=["480", "720", "1080"], width=90, height=38, fg_color=CARD2, button_color=CARD2, button_hover_color="#2e3348")
+        self.height.set("720")
+        self.height.pack(side="left")
+        self.b_dl = self.btn(f, "Скачать", self.on_download, accent=True)
+        self.b_dl.pack(side="right")
+        self.busy_btns.append(self.b_dl)
+
+        c2 = self.card(p, "2. Где на стриме вебка")
+        ctk.CTkLabel(c2, text="Потяни мышкой рамку вокруг вебки на кадре.", font=self.FS, text_color=MUTE).pack(anchor="w", padx=18)
+        self.canvas = tk.Canvas(c2, width=640, height=300, bg="#07080b", highlightthickness=0)
+        self.canvas.pack(padx=18, pady=8, anchor="w")
+        self.canvas.bind("<ButtonPress-1>", self._cs)
+        self.canvas.bind("<B1-Motion>", self._cm)
+        f = ctk.CTkFrame(c2, fg_color="transparent")
+        f.pack(fill="x", padx=18, pady=(0, 14))
+        ctk.CTkLabel(f, text="Кадр на секунде", font=self.F, text_color=MUTE).pack(side="left")
+        self.t_frame = ctk.CTkEntry(f, width=70, height=34, fg_color=CARD2, border_width=0)
+        self.t_frame.insert(0, "60")
+        self.t_frame.pack(side="left", padx=8)
+        self.btn(f, "Обновить кадр", self.show_frame, height=34).pack(side="left")
+
+        c3 = self.card(p, "3. Лучшие моменты")
+        f = ctk.CTkFrame(c3, fg_color="transparent")
+        f.pack(fill="x", padx=18, pady=(0, 6))
+        ctk.CTkLabel(f, text="Сколько", font=self.F, text_color=MUTE).pack(side="left")
+        self.n_clips = ctk.CTkOptionMenu(f, values=[str(i) for i in (1, 2, 3, 4, 5, 6, 8, 10, 15, 20)], width=70, height=34, fg_color=CARD2, button_color=CARD2)
+        self.n_clips.set("5")
+        self.n_clips.pack(side="left", padx=(8, 18))
+        ctk.CTkLabel(f, text="Длина, с", font=self.F, text_color=MUTE).pack(side="left")
+        self.sec = ctk.CTkSegmentedButton(f, values=["20", "30", "45", "60", "90"], selected_color=ACC, selected_hover_color=ACC_H, unselected_color=CARD2, fg_color=CARD2)
+        self.sec.set("45")
+        self.sec.pack(side="left", padx=8)
+        ctk.CTkCheckBox(c3, text="Учитывать движение в кадре (медленнее)", variable=self.v_motion, fg_color=ACC, hover_color=ACC_H, font=self.F).pack(anchor="w", padx=18, pady=4)
+        self.b_find = self.btn(c3, "Найти лучшие моменты", self.on_find, accent=True)
+        self.b_find.pack(anchor="w", padx=18, pady=(6, 10))
+        self.busy_btns.append(self.b_find)
+        self.mlist = ctk.CTkFrame(c3, fg_color="transparent")
+        self.mlist.pack(fill="x", padx=14, pady=(0, 12))
+        self.mempty = ctk.CTkLabel(self.mlist, text="Моменты появятся здесь после поиска.", font=self.FS, text_color=MUTE)
+        self.mempty.pack(pady=10)
+
+    # ---------- страница: оформление
+    def _page_design(self, p):
+        c = self.card(p, "Надпись сверху")
+        f = ctk.CTkFrame(c, fg_color="transparent")
+        f.pack(fill="x", padx=18, pady=(0, 8))
+        ctk.CTkSegmentedButton(f, values=list(CAP_MODES), variable=self.v_cap_mode, command=lambda v: self._mode_changed(), selected_color=ACC,
+                               selected_hover_color=ACC_H, unselected_color=CARD2, fg_color=CARD2, height=36).pack(anchor="w")
+        self.cap_all_entry = ctk.CTkEntry(c, textvariable=self.v_cap_all, placeholder_text="Текст надписи для всех роликов", height=40, corner_radius=12, fg_color=CARD2, border_width=0)
+        self.cap_hint = ctk.CTkLabel(c, text="Надписи вводятся в карточках моментов на вкладке «Поиск и нарезка».", font=self.FS, text_color=MUTE)
+        self.cap_hint.pack(anchor="w", padx=18, pady=(0, 6))
+        self.slider(c, "Размер", self.v_size, 40, 140)
+        self.slider(c, "Выше / ниже", self.v_pos, 0, 100)
+        ctk.CTkFrame(c, height=8, fg_color="transparent").pack()
+
+        c = self.card(p, "Цвет обводки")
+        f = ctk.CTkFrame(c, fg_color="transparent")
+        f.pack(fill="x", padx=18, pady=(0, 14))
+        self.sw = {}
+        for name, color in OUTLINES.items():
+            b = ctk.CTkButton(f, text="", width=40, height=40, corner_radius=20, fg_color=color, hover_color=color, border_width=3,
+                              border_color=CARD, command=lambda n=name: self.v_outline.set(n))
+            b.pack(side="left", padx=5)
+            self.sw[name] = b
+        self.v_outline.trace_add("write", lambda *a: self._refresh_swatches())
+        self._refresh_swatches()
+
+        c = self.card(p, "Шрифт")
+        g = ctk.CTkFrame(c, fg_color="transparent")
+        g.pack(fill="x", padx=18, pady=(0, 14))
+        self.fb = {}
+        for i, name in enumerate(FONTS):
+            b = ctk.CTkButton(g, text=name, height=42, corner_radius=12, font=self.F, command=lambda n=name: self.v_font.set(n))
+            b.grid(row=i // 3, column=i % 3, sticky="ew", padx=4, pady=4)
+            g.grid_columnconfigure(i % 3, weight=1)
+            self.fb[name] = b
+        self.v_font.trace_add("write", lambda *a: self._refresh_fonts())
+        self._refresh_fonts()
+
+        c = self.card(p, "Вебка и раскладка")
+        f = self.row(c, "Где вебка")
+        ctk.CTkOptionMenu(f, values=list(POSITIONS), variable=self.v_cam, command=lambda v: self._changed(), fg_color=CARD2, button_color=CARD2,
+                          button_hover_color="#2e3348", height=36).pack(side="left", fill="x", expand=True)
+        self.slider(c, "Размер вебки", self.v_camw, 200, 600)
+        self.slider(c, "Стрим сверху", self.v_top, 0.35, 0.7)
+        f = self.row(c, "Показ стрима")
+        ctk.CTkSegmentedButton(f, values=list(STREAM_MODES), variable=self.v_stream, command=lambda v: self._changed(), selected_color=ACC,
+                               selected_hover_color=ACC_H, unselected_color=CARD2, fg_color=CARD2).pack(side="left")
+        ctk.CTkFrame(c, height=10, fg_color="transparent").pack()
+
+    def _refresh_swatches(self):
+        for n, b in self.sw.items():
+            b.configure(border_color="white" if n == self.v_outline.get() else CARD)
+
+    def _refresh_fonts(self):
+        for n, b in self.fb.items():
+            on = n == self.v_font.get()
+            b.configure(fg_color=ACC if on else CARD2, hover_color=ACC_H if on else "#2e3348", text_color="white" if on else TXT)
+
+    def _mode_changed(self):
+        m = CAP_MODES[self.v_cap_mode.get()]
+        if m == "all":
+            self.cap_hint.pack_forget()
+            self.cap_all_entry.pack(fill="x", padx=18, pady=(0, 8), before=self.cap_hint)
+        else:
+            self.cap_all_entry.pack_forget()
+            self.cap_hint.configure(text="Надписи вводятся в карточках моментов на вкладке «Поиск и нарезка»." if m == "per" else "Надпись не будет добавлена.")
+            self.cap_hint.pack(anchor="w", padx=18, pady=(0, 6))
+        self._changed()
+
+    # ---------- страница: фон снизу
+    def _page_bg(self, p):
+        self.bgp = p
+        ctk.CTkLabel(p, text="Что показывать снизу. Можно выбрать несколько, для каждого ролика берётся случайный вариант.",
+                     font=self.FS, text_color=MUTE, anchor="w").pack(fill="x", pady=(0, 8))
+        c = self.card(p, "Добавить свой ролик по ссылке (YouTube и другие)")
+        f = ctk.CTkFrame(c, fg_color="transparent")
+        f.pack(fill="x", padx=18, pady=(0, 6))
+        self.lib_url = ctk.CTkEntry(f, placeholder_text="Ссылка на видео (например, ASMR или satisfying)", height=40, corner_radius=12, fg_color=CARD2, border_width=0)
+        self.lib_url.pack(side="left", fill="x", expand=True)
+        self.b_lib = self.btn(f, "Скачать", self.on_lib, accent=True, width=110)
+        self.b_lib.pack(side="left", padx=(8, 0))
+        self.busy_btns.append(self.b_lib)
+        ctk.CTkLabel(c, text="Используй только те видео, на которые у тебя есть права. Ролик сохранится в папку ASMR и появится плиткой ниже.",
+                     font=self.FS, text_color=MUTE, wraplength=640, justify="left").pack(anchor="w", padx=18, pady=(0, 14))
+        self.sec_my = ctk.CTkFrame(p, fg_color="transparent")
+        self.sec_my.pack(fill="x")
+        self.sec_anim = ctk.CTkFrame(p, fg_color="transparent")
+        self.sec_anim.pack(fill="x")
+
+    def _tile(self, parent, key, label, pil, r, c):
+        f = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=14, border_width=3, border_color=BG, width=158, height=150)
+        f.grid(row=r, column=c, padx=6, pady=6)
+        if pil is not None:
+            img = ctk.CTkImage(light_image=pil, dark_image=pil, size=(148, 100))
+            lab = ctk.CTkLabel(f, image=img, text="")
+            self.keep.append(img)
+        else:
+            lab = ctk.CTkLabel(f, text="🎞", font=ctk.CTkFont(size=40), width=148, height=100)
+        lab.pack(padx=4, pady=(5, 0))
+        cap = ctk.CTkLabel(f, text=label, font=self.FS, text_color=TXT, wraplength=140, height=34)
+        cap.pack()
+        for w in (f, lab, cap):
+            w.bind("<Button-1>", lambda e, k=key: self._toggle_bg(k))
+        self.tiles[key] = f
+
+    def _section(self, parent, title):
+        ctk.CTkLabel(parent, text=title, font=self.FB, text_color=TXT, anchor="w").pack(fill="x", pady=(14, 2))
+        g = ctk.CTkFrame(parent, fg_color="transparent")
+        g.pack(fill="x")
+        return g
+
+    def _build_gallery(self):
+        for cat, items in anims.CATS.items():
+            g = self._section(self.sec_anim, cat)
+            for i, (name, _, _) in enumerate(items):
+                draw, glow = anims.make(name, 1080, 960, 7)
+                fr = anims.frame(draw, glow, 2.2)
+                self.anim_frames[name] = fr
+                self._tile(g, name, name, fr.resize((148, 100)), i // 4, i % 4)
+            self.update_idletasks()
+        self._build_library()
+        self._refresh_tiles()
+        self.update_preview()
+
+    def _build_library(self):
+        for w in self.sec_my.winfo_children():
+            w.destroy()
+        for k in [k for k in self.tiles if k == MY or k.startswith("file:")]:
+            self.tiles.pop(k, None)
+        g = self._section(self.sec_my, "Мои видео")
+        self._tile(g, MY, "Любое из моих", None, 0, 0)
+        files = library(self.v_asmr.get())
+        for i, f in enumerate(files, 1):
+            key = "file:" + f
+            if f not in self.lib_cache:
+                try:
+                    self.lib_cache[f] = get_frame(f, 1)
+                except Exception:
+                    self.lib_cache[f] = None
+            self._tile(g, key, os.path.splitext(os.path.basename(f))[0][:40], self.lib_cache[f].resize((148, 100)) if self.lib_cache[f] else None, i // 4, i % 4)
+        self.bg_sel = {k for k in self.bg_sel if k in self.tiles} or {"Шарик и кольца"}
+
+    def _toggle_bg(self, key):
+        if key in self.bg_sel:
+            if len(self.bg_sel) > 1:
+                self.bg_sel.discard(key)
+        else:
+            self.bg_sel.add(key)
+        self._refresh_tiles()
+        self._changed()
+
+    def _refresh_tiles(self):
+        for k, f in self.tiles.items():
+            f.configure(border_color=ACC if k in self.bg_sel else BG)
+
+    def on_lib(self):
+        url = self.lib_url.get().strip()
+        if not url:
+            return
+        self.log("Скачиваю ролик для низа...")
+        self.bg(lambda: download_library(url, self.v_asmr.get(), self._lg), lambda p: (self._build_library(), self._refresh_tiles()))
+
+    # ---------- страница: общее
+    def _page_general(self, p):
+        c = self.card(p, "Папки")
+        for label, var in (("Папка с моими видео для низа", self.v_asmr), ("Папка для готовых роликов", self.v_out)):
+            f = ctk.CTkFrame(c, fg_color="transparent")
+            f.pack(fill="x", padx=18, pady=4)
+            ctk.CTkLabel(f, text=label, width=210, anchor="w", font=self.F, text_color=MUTE).pack(side="left")
+            ctk.CTkEntry(f, textvariable=var, height=38, corner_radius=10, fg_color=CARD2, border_width=0).pack(side="left", fill="x", expand=True)
+            self.btn(f, "Выбрать…", lambda v=var: self._pick(v), height=38).pack(side="left", padx=(8, 0))
+        ctk.CTkFrame(c, height=10, fg_color="transparent").pack()
+        c = self.card(p, "О программе")
+        ctk.CTkLabel(c, text="Стрим сверху, анимации или твои видео снизу, вебка и надпись где нужно.\nВсе файлы хранятся у тебя на компьютере.",
+                     font=self.F, text_color=MUTE, justify="left").pack(anchor="w", padx=18, pady=(0, 14))
+
+    # ---------- предпросмотр
+    def design_opts(self):
+        return {"top_ratio": float(self.v_top.get()), "mode": STREAM_MODES[self.v_stream.get()], "cam_pos": POSITIONS[self.v_cam.get()],
+                "cam_width": int(self.v_camw.get()), "cam_src": self.rect, "font": self.v_font.get(), "outline": OUTLINES[self.v_outline.get()],
+                "cap_size": float(self.v_size.get()), "cap_pos": float(self.v_pos.get())}
+
+    def _cur_text(self):
+        m = CAP_MODES[self.v_cap_mode.get()]
+        if m == "none":
+            return ""
+        t = self.v_cap_all.get() if m == "all" else self.captions.get(self.cur_idx, "")
+        return t.strip() and t or "ТВОЯ НАДПИСЬ"
+
+    def _bottom_img(self):
+        for k in sorted(self.bg_sel):
+            if k.startswith("file:") and self.lib_cache.get(k[5:]):
+                return self.lib_cache[k[5:]]
+            if k in self.anim_frames:
+                return self.anim_frames[k]
+        return None
+
+    def _stop_play(self):
+        self.play = None
+
+    def _changed(self):
+        self._stop_play()
+        if self._pv_job:
+            self.after_cancel(self._pv_job)
+        self._pv_job = self.after(70, self.update_preview)
+
+    def update_preview(self):
+        self._pv_job = None
+        src = self.stream_img
+        if src is None:
+            src = Image.new("RGB", (1280, 720), (38, 44, 66))
+            ImageDraw.Draw(src).text((470, 350), "Здесь будет кадр стрима", fill=(150, 160, 190))
+        im = compose_preview(src, self._bottom_img(), self.design_opts(), self._cur_text())
+        im.thumbnail((self.pv_w, self.pv_h))
+        self.pv_img = ImageTk.PhotoImage(im)
+        self.pv.configure(image=self.pv_img)
+
+    def _pv_drag(self, e):
+        self.v_pos.set(max(0, min(100, e.y / self.pv_h * 100)))
+
+    def on_play(self):
+        if not self.video:
+            messagebox.showinfo("Просмотр", "Сначала скачай видео на вкладке «Поиск и нарезка».")
+            return
+        o = self._opts()
+        if self.cur_idx is not None and self.moments:
+            st = self.moments[self.cur_idx][0]
+        else:
+            st = min(60, max(0, duration(self.video) / 2))
+        text = core.clip_text(o, self.cur_idx if self.cur_idx is not None else -1)
+        choice = sorted(self.bg_sel)[0] if len(self.bg_sel) == 1 else __import__("random").choice(sorted(self.bg_sel))
+        self.log("Собираю пробный ролик (5 секунд)...")
+        self.bg(lambda: make_preview(self.video, st, o, text, choice, self._lg), self._start_play)
+
+    def _start_play(self, frames):
+        self.play = [ImageTk.PhotoImage(f) for f in frames]
+        self._tick(0, self.play)
+
+    def _tick(self, i, seq):
+        if self.play is not seq or not seq:
+            return
+        self.pv.configure(image=seq[i % len(seq)])
+        self.after(83, lambda: self._tick(i + 1, seq))
+
+    # ---------- кадр стрима и рамка вебки
+    def _cs(self, e):
+        self.p0 = (e.x, e.y)
+
+    def _cm(self, e):
+        if not self.img:
+            return
+        w, h = self.disp
+        x0, y0 = [max(0, min(v, m)) for v, m in zip(self.p0, (w, h))]
+        x1, y1 = max(0, min(e.x, w)), max(0, min(e.y, h))
+        l, t, r, b = min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
+        if r - l > 5 and b - t > 5:
+            self.rect = (l / w, t / h, (r - l) / w, (b - t) / h)
+            self._draw_rect()
+            self._changed()
+
+    def _draw_rect(self):
+        self.canvas.delete("cam")
+        w, h = self.disp
+        x, y, cw, ch = self.rect
+        self.canvas.create_rectangle(x * w, y * h, (x + cw) * w, (y + ch) * h, outline=ACC, width=3, tags="cam")
+
+    def _set_frame(self, im):
+        self.stream_img = im
+        s = min(640 / im.width, 300 / im.height)
+        self.disp = (int(im.width * s), int(im.height * s))
+        self.img = ImageTk.PhotoImage(im.resize(self.disp))
+        self.canvas.config(width=self.disp[0], height=self.disp[1])
+        self.canvas.delete("all")
+        self.canvas.create_image(0, 0, anchor="nw", image=self.img)
+        self._draw_rect()
+
+    def show_frame(self):
+        if not self.video:
+            return
+        try:
+            t = float(self.t_frame.get())
+        except ValueError:
+            t = 60
+        t = min(t, max(0, duration(self.video) - 2))
+        self._set_frame(get_frame(self.video, t))
+        self._changed()
+
+    # ---------- задачи
+    def log(self, s):
+        self.logbox.insert("end", s + "\n")
+        self.logbox.see("end")
+
+    def _lg(self, s):
+        self.q.put(("log", s))
+
+    def on_cancel(self):
+        core.CANCEL.set()
+        core.kill_ffmpeg()
+        self.log("Останавливаю...")
+
+    def bg(self, fn, done):
+        core.CANCEL.clear()
+        self.b_stop.configure(state="normal")
+        for b in self.busy_btns:
+            b.configure(state="disabled")
+        self.bar.configure(mode="indeterminate")
+        self.bar.start()
+
+        def work():
+            try:
+                self.q.put(("done", (done, fn())))
+            except Exception as e:
+                self.q.put(("err", str(e)))
+        threading.Thread(target=work, daemon=True).start()
+
+    def _pump(self):
+        try:
+            while True:
+                k, v = self.q.get_nowait()
+                if k == "log":
+                    self.log(v)
+                    continue
+                self.bar.stop()
+                self.bar.set(0)
+                self.b_stop.configure(state="disabled")
+                for b in self.busy_btns:
+                    b.configure(state="normal")
+                if k == "err":
+                    self.log("Ошибка: " + v)
+                    messagebox.showerror("Ошибка", v[:500])
+                else:
+                    v[0](v[1])
+        except queue.Empty:
+            pass
+        self.after(100, self._pump)
+
+    def on_download(self):
+        url = self.url.get().strip()
+        if not url:
+            messagebox.showinfo("Ссылка", "Вставь ссылку на видео или стрим")
+            return
+        self.log("Проверяю ссылку...")
+        self.bg(lambda: probe(url), lambda info: self._after_probe(url, info))
+
+    def _after_probe(self, url, info):
+        dur, title, live = info
+        try:
+            s, e = parse_t(self.start.get()), parse_t(self.end.get())
+        except ValueError:
+            messagebox.showinfo("Время", "Время нужно писать так: 1:30:00 или 12:30")
+            return
+        if live:
+            messagebox.showinfo("Прямой эфир", "Похоже, это идёт прямой эфир. Дождись конца стрима и вставь ссылку на запись.")
+            return
+        if dur:
+            self.log(f"Найдено: «{title[:70]}», длительность {hms(dur)}")
+        part = ((e if e is not None else dur) - (s or 0)) if dur else 0
+        if part > 5400:
+            gb = part / 3600 * 2.5
+            if not messagebox.askyesno("Длинное видео", f"Это около {hms(part)} видео: скачать придётся примерно {gb:.0f} ГБ, и это займёт много времени.\n\n"
+                                       "Лучше указать нужный кусок в полях «С» и «До». Скачать всё равно?"):
+                self.log("Укажи в полях «С» и «До» нужный отрезок и нажми «Скачать» снова.")
+                return
+        self.log("Скачиваю...")
+        self.bg(lambda: download(url, self.start.get(), self.end.get(), self.height.get(), self._lg), self._downloaded)
+
+    def _downloaded(self, r):
+        path, self.heat = r
+        if self.heat:
+            self.log("YouTube подсказал самые пересматриваемые места, они учтутся при поиске моментов.")
+        self.video = path
+        self.log(f"Готово: длительность {hms(duration(path))}")
+        self.show_frame()
+
+    def on_find(self):
+        if not self.video:
+            messagebox.showinfo("Моменты", "Сначала скачай видео.")
+            return
+        n, L, m = int(self.n_clips.get()), int(self.sec.get()), self.v_motion.get()
+
+        def job():
+            res = find_moments(self.video, n, L, 60, m, self._lg, self.heat)
+            return res, [get_frame(self.video, st + 0.4 * ln) for st, ln, _ in res]
+        self.bg(job, self._found)
+
+    def _found(self, r):
+        self.moments, self.m_frames = r
+        self.captions, self.cur_idx = {}, None
+        for w in self.mlist.winfo_children():
+            w.destroy()
+        self.m_vars, self.m_cards, self.m_entries = [], [], []
+        for i, (st, ln, sc) in enumerate(self.moments):
+            c = ctk.CTkFrame(self.mlist, fg_color=CARD2, corner_radius=14, border_width=2, border_color=CARD2)
+            c.pack(fill="x", pady=4)
+            v = tk.BooleanVar(value=True)
+            self.m_vars.append(v)
+            ctk.CTkCheckBox(c, text="", variable=v, width=26, fg_color=ACC, hover_color=ACC_H).grid(row=0, column=0, padx=(12, 4), pady=10, rowspan=2)
+            im = ctk.CTkImage(light_image=self.m_frames[i], dark_image=self.m_frames[i], size=(124, 70))
+            self.keep.append(im)
+            th = ctk.CTkLabel(c, image=im, text="")
+            th.grid(row=0, column=1, padx=6, pady=8, rowspan=2)
+            info = ctk.CTkLabel(c, text=f"№{i+1}   с {hms(st)}   ({ln} с)", font=self.FB, text_color=TXT, anchor="w")
+            info.grid(row=0, column=2, sticky="w", padx=8, pady=(10, 0))
+            ctk.CTkLabel(c, text=f"оценка {sc:.2f}", font=self.FS, text_color=MUTE, anchor="w").grid(row=1, column=2, sticky="w", padx=8)
+            e = ctk.CTkEntry(c, placeholder_text="Надпись для этого ролика", width=260, height=36, corner_radius=10, fg_color=CARD, border_width=0)
+            e.grid(row=0, column=3, rowspan=2, padx=12)
+            e.bind("<KeyRelease>", lambda ev, k=i, en=e: self._cap_typed(k, en))
+            self.m_entries.append(e)
+            self.m_cards.append(c)
+            for w in (c, th, info):
+                w.bind("<Button-1>", lambda ev, k=i: self._select(k))
+        self._select(0) if self.moments else None
+        self.log(f"Найдено моментов: {len(self.moments)}. Нажми на карточку, чтобы увидеть её в предпросмотре.")
+
+    def _select(self, i):
+        self.cur_idx = i
+        for k, c in enumerate(self.m_cards):
+            c.configure(border_color=ACC if k == i else CARD2)
+        self.stream_img = self.m_frames[i]
+        self._changed()
+
+    def _cap_typed(self, k, en):
+        self.captions[k] = en.get()
+        if k == self.cur_idx:
+            self._changed()
+
+    def _pick(self, var):
+        d = filedialog.askdirectory(initialdir=var.get())
+        if d:
+            var.set(d)
+            if var is self.v_asmr:
+                self._build_library()
+                self._refresh_tiles()
+
+    def open_out(self):
+        p = self.v_out.get()
+        os.makedirs(p, exist_ok=True)
+        if sys.platform.startswith("win"):
+            os.startfile(p)
+        elif sys.platform == "darwin":
+            subprocess.run(["open", p])
+        else:
+            subprocess.run(["xdg-open", p])
+
+    def _opts(self):
+        o = self.design_opts()
+        o.update({"asmr_dir": self.v_asmr.get(), "out_dir": self.v_out.get(), "cap_mode": CAP_MODES[self.v_cap_mode.get()],
+                  "cap_all": self.v_cap_all.get(), "captions": dict(self.captions), "bg_sel": sorted(self.bg_sel)})
+        return o
+
+    def on_render(self):
+        idxs = [i for i, v in enumerate(self.m_vars) if v.get()]
+        if not self.video or not idxs:
+            messagebox.showinfo("Ролики", "Сначала скачай видео, найди моменты и отметь нужные галочками.")
+            return
+        o = self._opts()
+        self.bg(lambda: render(self.video, self.moments, idxs, o, self._lg), lambda r: self.log(f"Готово! Собрано роликов: {len(r)}. Они в папке роликов."))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1 and sys.argv[1] == "--selftest":
+        core.selftest(*sys.argv[2:5])
+    else:
+        App().mainloop()
