@@ -10,8 +10,10 @@ from core import (probe, parse_t, HOME, MY, POSITIONS, OUTLINES, FONTS, hms, dur
                   make_preview, compose_preview, download_library, library)
 import anims
 
-BG, SIDE, CARD, CARD2 = "#0d0f15", "#11131a", "#171a24", "#222636"
-ACC, ACC_H, TXT, MUTE = "#ff4f8b", "#ff75a5", "#eef0f7", "#8b94aa"
+# Обновлённая палитра: глубокий графит, фиолетовый акцент и холодный текст.
+BG, SIDE, CARD, CARD2 = "#090B12", "#0F1320", "#151B2B", "#202A40"
+ACC, ACC_H, TXT, MUTE = "#8B5CF6", "#A78BFA", "#F4F6FF", "#929DB5"
+ACC2, BORDER, SUCCESS = "#22D3EE", "#29344D", "#34D399"
 CAP_MODES = {"Своя для каждого клипа": "per", "Одна для всех": "all", "Нет": "none"}
 STREAM_MODES = {"Целиком": "fit", "На всю часть": "fill"}
 
@@ -20,9 +22,9 @@ class App(ctk.CTk):
     def __init__(self):
         ctk.set_appearance_mode("dark")
         super().__init__(fg_color=BG)
-        self.title("Нарезки со стримов")
-        self.geometry("1440x900")
-        self.minsize(1180, 740)
+        self.title("AutoNarezki — умный видеоклиппер")
+        self.geometry("1500x940")
+        self.minsize(1220, 780)
         self.q = queue.Queue()
         self.video = None
         self.moments, self.m_frames, self.m_vars, self.m_cards, self.m_entries = [], [], [], [], []
@@ -32,7 +34,7 @@ class App(ctk.CTk):
         self.heat = None
         self.rect = (0.75, 0.72, 0.25, 0.28)
         self.img = None
-        self.pv_w, self.pv_h = 270, 480
+        self.pv_w, self.pv_h = 282, 500
         self.play = None
         self._pv_job = None
         self.keep = []
@@ -45,10 +47,10 @@ class App(ctk.CTk):
         self.gallery_sort = tk.StringVar(value="Лучшие сверху")
         self._task_running = False
         self._frame_request = 0
-        self.F = ctk.CTkFont(size=14)
-        self.FB = ctk.CTkFont(size=15, weight="bold")
-        self.FT = ctk.CTkFont(size=22, weight="bold")
-        self.FS = ctk.CTkFont(size=12)
+        self.F = ctk.CTkFont(family="Segoe UI", size=14)
+        self.FB = ctk.CTkFont(family="Segoe UI", size=15, weight="bold")
+        self.FT = ctk.CTkFont(family="Segoe UI", size=25, weight="bold")
+        self.FS = ctk.CTkFont(family="Segoe UI", size=12)
         self._vars()
         self.v_ai = tk.BooleanVar(value=True)
         self._ui()
@@ -91,14 +93,14 @@ class App(ctk.CTk):
 
     # ---------- каркас
     def card(self, parent, title=None, pad=(0, 12)):
-        f = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=16)
+        f = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=18, border_width=1, border_color=BORDER)
         f.pack(fill="x", pady=pad)
         if title:
             ctk.CTkLabel(f, text=title, font=self.FB, text_color=TXT).pack(anchor="w", padx=18, pady=(14, 6))
         return f
 
     def btn(self, parent, text, cmd, accent=False, **kw):
-        b = ctk.CTkButton(parent, text=text, command=cmd, corner_radius=12, height=kw.pop("height", 40), font=self.FB if accent else self.F,
+        b = ctk.CTkButton(parent, text=text, command=cmd, corner_radius=12, height=kw.pop("height", 42), font=self.FB if accent else self.F,
                           fg_color=ACC if accent else CARD2, hover_color=ACC_H if accent else "#2e3348", text_color="white" if accent else TXT, **kw)
         return b
 
@@ -122,36 +124,36 @@ class App(ctk.CTk):
         self.grid_rowconfigure(1, weight=1)
         self.grid_rowconfigure(2, weight=0)
 
-        header = ctk.CTkFrame(self, fg_color="#111116", corner_radius=0, height=58,
-                              border_width=0)
+        header = ctk.CTkFrame(self, fg_color="#111827", corner_radius=0, height=68,
+                              border_width=0, border_color=BORDER)
         header.grid(row=0, column=0, columnspan=3, sticky="ew")
         header.grid_propagate(False)
-        ctk.CTkLabel(header, text="✂  КЛИППЕР", font=ctk.CTkFont(size=19, weight="bold"),
+        ctk.CTkLabel(header, text="✂  AutoNarezki", font=ctk.CTkFont(family="Segoe UI", size=21, weight="bold"),
                      text_color=TXT).pack(side="left", padx=(20, 22), pady=12)
-        ctk.CTkLabel(header, text="●  ПОИСК И НАРЕЗКА", font=self.FS,
-                     text_color=ACC).pack(side="left", padx=(0, 18))
-        ctk.CTkLabel(header, text="Twitch  ·  Kick  ·  YouTube  ·  VK",
+        ctk.CTkLabel(header, text="●  SMART CLIP STUDIO", font=self.FS,
+                     text_color=ACC2).pack(side="left", padx=(0, 18))
+        ctk.CTkLabel(header, text="Twitch  /  Kick  /  YouTube  /  VK",
                      font=self.FS, text_color=MUTE).pack(side="left")
         self.btn(header, "⚙ Настройки", lambda: self.show("general"), width=112,
                  height=32).pack(side="right", padx=14, pady=12)
-        ctk.CTkLabel(header, text="AI READY · локальный анализ",
-                     font=self.FS, text_color="#c4a4b7").pack(side="right", padx=12)
+        ctk.CTkLabel(header, text="● AI ENGINE READY",
+                     font=self.FS, text_color=SUCCESS).pack(side="right", padx=12)
 
-        side = ctk.CTkFrame(self, width=220, corner_radius=0, fg_color=SIDE)
+        side = ctk.CTkFrame(self, width=236, corner_radius=0, fg_color=SIDE)
         side.grid(row=1, column=0, sticky="ns")
         side.grid_propagate(False)
-        ctk.CTkLabel(side, text="РАБОЧАЯ ОБЛАСТЬ", font=self.FS,
+        ctk.CTkLabel(side, text="WORKSPACE", font=self.FS,
                      text_color=MUTE).pack(anchor="w", padx=18, pady=(20, 10))
         self.nav = {}
-        for key, txt in (("search", "◉   Поиск и нарезка"), ("design", "✦   Оформление"),
-                         ("bg", "▧   Фон снизу"), ("general", "⚙   Общее")):
-            b = ctk.CTkButton(side, text=txt, anchor="w", height=42, corner_radius=10,
+        for key, txt in (("search", "⌕   Поиск и нарезка"), ("design", "✦   Дизайн клипов"),
+                         ("bg", "▧   Нижний слой"), ("general", "⚙   Настройки")):
+            b = ctk.CTkButton(side, text=txt, anchor="w", height=46, corner_radius=12,
                               font=self.F, fg_color="transparent", hover_color=CARD2,
                               text_color=TXT, command=lambda k=key: self.show(k))
             b.pack(fill="x", padx=10, pady=3)
             self.nav[key] = b
         ctk.CTkFrame(side, height=1, fg_color=CARD2).pack(fill="x", padx=14, pady=14)
-        ctk.CTkLabel(side, text="БЫСТРЫЕ ДЕЙСТВИЯ", font=self.FS,
+        ctk.CTkLabel(side, text="QUICK ACTIONS", font=self.FS,
                      text_color=MUTE).pack(anchor="w", padx=18, pady=(0, 8))
         self.b_render = self.btn(side, "✂   Собрать ролики", self.on_render,
                                  accent=True, height=46)
@@ -196,10 +198,10 @@ class App(ctk.CTk):
                                      text_color=MUTE, font=self.FS)
         self.logbox.pack(fill="x", padx=8, pady=(0, 6))
 
-        prev = ctk.CTkFrame(self, width=320, fg_color=CARD, corner_radius=16)
+        prev = ctk.CTkFrame(self, width=336, fg_color=CARD, corner_radius=18, border_width=1, border_color=BORDER)
         prev.grid(row=1, column=2, sticky="ns", padx=(0, 14), pady=14)
         prev.grid_propagate(False)
-        ctk.CTkLabel(prev, text="▯  ПРЕВЬЮ КЛИПА", font=self.FB,
+        ctk.CTkLabel(prev, text="▯  LIVE PREVIEW", font=self.FB,
                      text_color=TXT).pack(pady=(16, 10))
         fr = ctk.CTkFrame(prev, fg_color="#07080b", corner_radius=14)
         fr.pack(padx=16)
@@ -250,7 +252,7 @@ class App(ctk.CTk):
         for k, (host, _) in self.pages.items():
             host.grid() if k == key else host.grid_remove()
         for k, b in self.nav.items():
-            b.configure(fg_color=ACC if k == key else "transparent")
+            b.configure(fg_color=ACC if k == key else "transparent", text_color="white" if k == key else MUTE)
 
     # ---------- страница: поиск
     def _page_search(self, p):
@@ -277,7 +279,7 @@ class App(ctk.CTk):
 
         c2 = self.card(p, "2. Где на стриме вебка")
         ctk.CTkLabel(c2, text="Потяни мышкой рамку вокруг вебки на кадре.", font=self.FS, text_color=MUTE).pack(anchor="w", padx=18)
-        self.canvas = tk.Canvas(c2, width=640, height=300, bg="#07080b", highlightthickness=0)
+        self.canvas = tk.Canvas(c2, width=660, height=320, bg="#080B13", highlightthickness=0)
         self.canvas.pack(padx=18, pady=8, anchor="w")
         self.canvas.bind("<ButtonPress-1>", self._cs)
         self.canvas.bind("<B1-Motion>", self._cm)
@@ -409,7 +411,7 @@ class App(ctk.CTk):
     # ---------- страница: фон снизу
     def _page_bg(self, p):
         self.bgp = p
-        ctk.CTkLabel(p, text="Что показывать снизу. Можно выбрать несколько, для каждого ролика берётся случайный вариант.",
+        ctk.CTkLabel(p, text="Соберите собственный нижний слой: выберите анимации или добавьте свои видео. Для каждого клипа можно использовать случайный вариант.",
                      font=self.FS, text_color=MUTE, anchor="w").pack(fill="x", pady=(0, 8))
         c = self.card(p, "Добавить свой ролик по ссылке (YouTube и другие)")
         f = ctk.CTkFrame(c, fg_color="transparent")
