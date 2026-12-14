@@ -11,7 +11,7 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -34,6 +34,7 @@ jobs:
         run: |
           curl -fsSL -o deno.zip "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip"
           python -c "import zipfile; zipfile.ZipFile('deno.zip').extractall('bin')"
+          test -f bin/deno.exe
 
       - name: Install dependencies
         shell: pwsh
@@ -41,7 +42,7 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
-      - name: Build Windows application
+      - name: Build Windows EXE
         shell: pwsh
         run: >-
           pyinstaller --noconfirm --clean --onefile --windowed
@@ -53,9 +54,10 @@ jobs:
           --hidden-import PIL._tkinter_finder
           --add-data "fonts;fonts" --add-data "bin;bin" main.py
 
-      - name: Upload Windows build
+      - name: Upload Windows EXE
         uses: actions/upload-artifact@v7
         with:
           name: NarezkiStreamov-windows
-          path: dist/*
+          path: dist/NarezkiStreamov.exe
           if-no-files-found: error
+          compression-level: 0
