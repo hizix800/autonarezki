@@ -1,39 +1,61 @@
-name: build
+name: build-windows
+
 on:
   workflow_dispatch:
   push:
     branches: [main]
+
+permissions:
+  contents: read
+
 jobs:
   build:
-    strategy:
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
+    timeout-minutes: 45
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Set up Python
+        uses: actions/setup-python@v7
         with:
           python-version: "3.12"
-      - name: Prepare fonts
+
+      - name: Prepare fonts and tools
         shell: bash
         run: |
-          mkdir -p fonts
-          mv *.ttf fonts/ || true
-      - name: Get Deno (needed for YouTube)
+          mkdir -p fonts bin
+          shopt -s nullglob
+          files=( *.ttf )
+          if (( ${#files[@]} )); then mv "${files[@]}" fonts/; fi
+
+      - name: Download Deno (needed for YouTube)
         shell: bash
         run: |
-          mkdir -p bin
-          if [ "$RUNNER_OS" = "Windows" ]; then U=deno-x86_64-pc-windows-msvc.zip; else U=deno-aarch64-apple-darwin.zip; fi
-          curl -fsSL -o deno.zip "https://github.com/denoland/deno/releases/latest/download/$U"
+          curl -fsSL -o deno.zip "https://github.com/denoland/deno/releases/latest/download/deno-x86_64-pc-windows-msvc.zip"
           python -c "import zipfile; zipfile.ZipFile('deno.zip').extractall('bin')"
-      - run: pip install -r requirements.txt pyinstaller
-      - name: Build (Windows)
-        if: runner.os == 'Windows'
-        run: pyinstaller --noconfirm --onefile --windowed --name NarezkiStreamov --collect-all imageio_ffmpeg --collect-all yt_dlp --collect-all yt_dlp_ejs --collect-all customtkinter --hidden-import PIL._tkinter_finder --add-data "fonts;fonts" --add-data "bin;bin" main.py
-      - name: Build (macOS)
-        if: runner.os == 'macOS'
-        run: pyinstaller --noconfirm --onefile --windowed --name NarezkiStreamov --collect-all imageio_ffmpeg --collect-all yt_dlp --collect-all yt_dlp_ejs --collect-all customtkinter --hidden-import PIL._tkinter_finder --add-data "fonts:fonts" --add-data "bin:bin" main.py
-      - uses: actions/upload-artifact@v4
+
+      - name: Install dependencies
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt pyinstaller
+
+      - name: Build Windows application
+        shell: pwsh
+        run: >-
+          pyinstaller --noconfirm --clean --onefile --windowed
+          --name NarezkiStreamov
+          --collect-all imageio_ffmpeg --collect-all yt_dlp
+          --collect-all yt_dlp_ejs --collect-all customtkinter
+          --collect-all faster_whisper --collect-all ctranslate2
+          --collect-all tokenizers
+          --hidden-import PIL._tkinter_finder
+          --add-data "fonts;fonts" --add-data "bin;bin" main.py
+
+      - name: Upload Windows build
+        uses: actions/upload-artifact@v7
         with:
-          name: NarezkiStreamov-${{ matrix.os }}
+          name: NarezkiStreamov-windows
           path: dist/*
+          if-no-files-found: error
