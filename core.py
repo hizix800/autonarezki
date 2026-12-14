@@ -251,7 +251,7 @@ def explain(e):
     return s[-400:]
 
 
-def download(url, start, end, max_h, log):
+def download(url, start, end, max_h, log, progress=None):
     """Скачать видео или стрим (YouTube, Twitch, Kick…). Возвращает (файл, карта пересмотров YouTube или None)."""
     from yt_dlp import YoutubeDL
     from yt_dlp.utils import download_range_func
@@ -261,18 +261,29 @@ def download(url, start, end, max_h, log):
     for d in glob.glob(os.path.join(WORK, "dl_*")):
         if d != run_dir:
             shutil.rmtree(d, ignore_errors=True)
-    last = [-10]
+    last_report = [0.0]
 
     def hook(d):
         if CANCEL.is_set():
-            raise RuntimeError("cancelled")
-        if d.get("status") == "downloading":
-            tot = d.get("total_bytes") or d.get("total_bytes_estimate") or 0
-            if tot:
-                p = int(d.get("downloaded_bytes", 0) * 100 / tot)
-                if p >= last[0] + 10:
-                    last[0] = p
-                    log(f"Скачивание: {p}%")
+            raise RuntimeError("Скачивание остановлено.")
+        status = d.get("status")
+        if status == "downloading":
+            downloaded = int(d.get("downloaded_bytes") or 0)
+            total = int(d.get("total_bytes") or d.get("total_bytes_estimate") or 0)
+            speed = float(d.get("speed") or 0)
+            eta = d.get("eta")
+            percent = min(100.0, downloaded * 100.0 / total) if total else None
+            now = time.monotonic()
+            if progress and (now - last_report[0] >= 0.25 or (percent is not None and percent >= 100)):
+                last_report[0] = now
+                progress({"status": "downloading", "percent": percent,
+                          "downloaded": downloaded, "total": total,
+                          "speed": speed, "eta": eta,
+                          "filename": os.path.basename(d.get("filename") or "")})
+        elif status == "finished" and progress:
+            progress({"status": "processing", "percent": 100.0,
+                      "downloaded": int(d.get("downloaded_bytes") or 0),
+                      "total": int(d.get("total_bytes") or 0), "speed": 0, "eta": None})
     opts = ydl_opts(format=f"bv*[height<={max_h}]+ba/b[height<={max_h}]/b", outtmpl=os.path.join(run_dir, "stream.%(ext)s"), progress_hooks=[hook], nopart=True, retries=10, file_access_retries=20)
     s, e = parse_t(start), parse_t(end)
     if s is not None and e is not None and e <= s:
@@ -502,11 +513,22 @@ def library(folder):
     return sorted(fs)
 
 
-def download_library(url, folder, log):
+def download_library(url, folder, log, progress=None):
     """Скачать ролик по ссылке (YouTube и др.) в папку с видео для низа."""
     from yt_dlp import YoutubeDL
     os.makedirs(folder, exist_ok=True)
-    opts = ydl_opts(format="bv*[height<=720]+ba/b[height<=720]/b", outtmpl=os.path.join(folder, "%(title).70s [%(id)s].%(ext)s"), nopart=True, retries=10, file_access_retries=20)
+    def hook(d):
+        if CANCEL.is_set():
+            raise RuntimeError("Скачивание остановлено.")
+        if progress and d.get("status") == "downloading":
+            downloaded = int(d.get("downloaded_bytes") or 0)
+            total = int(d.get("total_bytes") or d.get("total_bytes_estimate") or 0)
+            progress({"status": "downloading",
+                      "percent": min(100.0, downloaded * 100.0 / total) if total else None,
+                      "downloaded": downloaded, "total": total,
+                      "speed": float(d.get("speed") or 0), "eta": d.get("eta"),
+                      "filename": os.path.basename(d.get("filename") or "")})
+    opts = ydl_opts(format="bv*[height<=720]+ba/b[height<=720]/b", outtmpl=os.path.join(folder, "%(title).70s [%(id)s].%(ext)s"), nopart=True, retries=10, file_access_retries=20, progress_hooks=[hook])
     try:
         with YoutubeDL(opts) as y:
             info = y.extract_info(url, download=True)

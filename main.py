@@ -39,6 +39,10 @@ class App(ctk.CTk):
         self.tiles, self.lib_cache, self.anim_frames = {}, {}, {}
         self.bg_sel = {"Шарик и кольца"}
         self.busy_btns = []
+        self.gallery_items = []
+        self.gallery_vars = []
+        self.gallery_images = []
+        self.gallery_sort = tk.StringVar(value="Лучшие сверху")
         self._task_running = False
         self._frame_request = 0
         self.F = ctk.CTkFont(size=14)
@@ -180,6 +184,9 @@ class App(ctk.CTk):
                                       fg_color=CARD2, height=6)
         self.bar.pack(side="left", fill="x", expand=True, padx=(0, 10))
         self.bar.set(0)
+        self.progress_info = ctk.CTkLabel(log_panel, text="Ожидание операции…", font=self.FS,
+                                          text_color=MUTE, anchor="w")
+        self.progress_info.pack(fill="x", padx=12, pady=(4, 0))
         self.b_stop = ctk.CTkButton(log_top, text="■ Стоп", width=86, height=28,
                                     corner_radius=9, font=self.FS, fg_color=CARD2,
                                     hover_color="#39303a", text_color=TXT,
@@ -306,6 +313,29 @@ class App(ctk.CTk):
         self.mlist.pack(fill="x", padx=14, pady=(0, 12))
         self.mempty = ctk.CTkLabel(self.mlist, text="Моменты появятся здесь после поиска.", font=self.FS, text_color=MUTE)
         self.mempty.pack(pady=10)
+
+        # Галерея готовых роликов — появляется после рендера и при запуске,
+        # если в папке уже лежат ранее собранные клипы.
+        gc = self.card(p, "4. Готовые клипы")
+        top = ctk.CTkFrame(gc, fg_color="transparent")
+        top.pack(fill="x", padx=14, pady=(0, 8))
+        self.gallery_status = ctk.CTkLabel(top, text="Пока нет готовых клипов", font=self.FS, text_color=MUTE)
+        self.gallery_status.pack(side="left")
+        self.gallery_sort_menu = ctk.CTkOptionMenu(top, values=["Лучшие сверху", "По порядку"],
+            variable=self.gallery_sort, width=145, height=32, fg_color=CARD2,
+            button_color=CARD2, command=lambda _v: self._render_gallery_cards())
+        self.gallery_sort_menu.pack(side="right", padx=(6, 0))
+        self.btn(top, "↻ Обновить", self.refresh_gallery, height=32).pack(side="right", padx=4)
+        self.btn(top, "☑ Выбрать все", self.gallery_select_all, height=32).pack(side="right", padx=4)
+        self.btn(top, "📂 Открыть папку", self.open_out, height=32).pack(side="right", padx=4)
+        self.btn(top, "🗑 Удалить выбранные", self.delete_selected_clips, height=32).pack(side="right", padx=4)
+        self.gallery_grid = ctk.CTkFrame(gc, fg_color="transparent")
+        self.gallery_grid.pack(fill="x", padx=8, pady=(0, 12))
+        self.gallery_empty = ctk.CTkLabel(self.gallery_grid,
+            text="Готовые видео появятся здесь после сборки роликов.",
+            font=self.FS, text_color=MUTE)
+        self.gallery_empty.pack(pady=18)
+        self.after(500, self.refresh_gallery)
 
     # ---------- страница: оформление
     def _page_design(self, p):
@@ -467,7 +497,8 @@ class App(ctk.CTk):
         if not url:
             return
         self.log("Скачиваю ролик для низа...")
-        self.bg(lambda: download_library(url, self.v_asmr.get(), self._lg), lambda p: (self._build_library(), self._refresh_tiles()))
+        self.progress_info.configure(text="Подготовка загрузки…")
+        self.bg(lambda: download_library(url, self.v_asmr.get(), self._lg, self._lp), lambda p: (self.progress_info.configure(text="Загрузка завершена"), self._build_library(), self._refresh_tiles()))
 
     # ---------- страница: общее
     def _page_general(self, p):
@@ -625,6 +656,47 @@ class App(ctk.CTk):
     def _lg(self, s):
         self.q.put(("log", s))
 
+    def _lp(self, data):
+        # Передаём данные прогресса из рабочего потока в UI-поток.
+        self.q.put(("progress", data))
+
+    @staticmethod
+    def _human_bytes(value):
+        value = float(value or 0)
+        for unit in ("Б", "КБ", "МБ", "ГБ", "ТБ"):
+            if value < 1024 or unit == "ТБ":
+                return f"{value:.1f} {unit}"
+            value /= 1024
+
+    @staticmethod
+    def _human_time(seconds):
+        if seconds is None:
+            return "—"
+        seconds = max(0, int(seconds))
+        hours, rem = divmod(seconds, 3600)
+        minutes, seconds = divmod(rem, 60)
+        return f"{hours}:{minutes:02d}:{seconds:02d}" if hours else f"{minutes}:{seconds:02d}"
+
+    def _show_progress(self, data):
+        status = data.get("status")
+        if status == "processing":
+            self.bar.configure(mode="determinate")
+            self.bar.set(1)
+            self.progress_info.configure(text="Загрузка завершена · Обработка и объединение видео…")
+            return
+        percent = data.get("percent")
+        self.bar.configure(mode="determinate")
+        if percent is not None:
+            self.bar.set(max(0.0, min(1.0, float(percent) / 100.0)))
+            pct_text = f"{percent:.1f}%"
+        else:
+            pct_text = "Процент неизвестен"
+        downloaded = self._human_bytes(data.get("downloaded"))
+        total = self._human_bytes(data.get("total")) if data.get("total") else "размер неизвестен"
+        speed = self._human_bytes(data.get("speed")) + "/с" if data.get("speed") else "—"
+        eta = self._human_time(data.get("eta"))
+        self.progress_info.configure(text=f"Скачано: {downloaded} / {total}  ·  {pct_text}  ·  {speed}  ·  Осталось: {eta}")
+
     def on_cancel(self):
         core.CANCEL.set()
         core.kill_ffmpeg()
@@ -641,6 +713,7 @@ class App(ctk.CTk):
             b.configure(state="disabled")
         self.bar.configure(mode="indeterminate")
         self.bar.start()
+        self.progress_info.configure(text="Подготовка загрузки…")
 
         def work():
             try:
@@ -658,8 +731,12 @@ class App(ctk.CTk):
                 if k == "log":
                     self.log(v)
                     continue
+                if k == "progress":
+                    self._show_progress(v)
+                    continue
                 self.bar.stop()
                 self.bar.set(0)
+                self.progress_info.configure(text="Операция завершена" if k == "done" else "Операция остановлена или завершилась с ошибкой")
                 self._task_running = False
                 self.b_stop.configure(state="disabled")
                 for b in self.busy_btns:
@@ -712,7 +789,7 @@ class App(ctk.CTk):
         self.log("Скачиваю...")
         # Считываем значения Tk в главном потоке: рабочий поток не должен обращаться к виджетам.
         start_text, end_text, height = self.start.get(), self.end.get(), self.height.get()
-        self.bg(lambda: download(url, start_text, end_text, height, self._lg), self._downloaded)
+        self.bg(lambda: download(url, start_text, end_text, height, self._lg, self._lp), self._downloaded)
 
     def on_open_file(self):
         p = filedialog.askopenfilename(title="Выбери видео", filetypes=[("Видео", "*.mp4 *.mkv *.mov *.webm *.avi *.ts"), ("Все файлы", "*.*")])
@@ -821,7 +898,152 @@ class App(ctk.CTk):
             return
         o = self._opts()
         video, moments = self.video, list(self.moments)
-        self.bg(lambda: render(video, moments, idxs, o, self._lg), lambda r: self.log(f"Готово! Собрано роликов: {len(r)}. Они в папке роликов."))
+        self.bg(lambda: render(video, moments, idxs, o, self._lg), self._render_finished)
+
+    def _render_finished(self, paths):
+        self.log(f"Готово! Собрано роликов: {len(paths)}. Загружаю превью в галерею…")
+        self.progress_info.configure(text=f"Готово · {len(paths)} клипов")
+        self.refresh_gallery()
+
+    def refresh_gallery(self):
+        """Сканирует папку результата и строит миниатюры в фоновом потоке."""
+        out_dir = self.v_out.get()
+        try:
+            os.makedirs(out_dir, exist_ok=True)
+            paths = [os.path.join(out_dir, name) for name in os.listdir(out_dir)
+                     if name.lower().endswith((".mp4", ".mkv", ".mov", ".webm", ".avi"))]
+            paths.sort(key=lambda x: os.path.getmtime(x), reverse=True)
+        except OSError as e:
+            self.log(f"Не удалось прочитать папку клипов: {e}")
+            return
+        if not paths:
+            self.gallery_items = []
+            self._render_gallery_cards()
+            return
+        self.gallery_status.configure(text=f"Найдено клипов: {len(paths)} · загружаю превью…")
+        def load():
+            result = []
+            for path in paths:
+                try:
+                    frame = get_frame(path, 1)
+                except Exception:
+                    frame = None
+                try:
+                    seconds = duration(path)
+                except Exception:
+                    seconds = 0
+                result.append({"path": path, "frame": frame, "duration": seconds,
+                               "mtime": os.path.getmtime(path) if os.path.exists(path) else 0})
+            return result
+        self.bg(load, self._gallery_loaded)
+
+    def _gallery_loaded(self, items):
+        self.gallery_items = items
+        self._render_gallery_cards()
+
+    def _render_gallery_cards(self):
+        if not hasattr(self, "gallery_grid"):
+            return
+        for w in self.gallery_grid.winfo_children():
+            w.destroy()
+        self.gallery_vars = []
+        self.gallery_images = []
+        items = list(self.gallery_items)
+        if self.gallery_sort.get() == "Лучшие сверху":
+            # Сначала самые новые; исходный порядок рендера сохраняется при равном времени.
+            items.sort(key=lambda x: x.get("mtime", 0), reverse=True)
+        else:
+            items.sort(key=lambda x: os.path.basename(x["path"]).lower())
+        self.gallery_status.configure(text=f"Готово · {len(items)} клипов" if items else "Пока нет готовых клипов")
+        if not items:
+            ctk.CTkLabel(self.gallery_grid, text="Готовые видео появятся здесь после сборки роликов.",
+                         font=self.FS, text_color=MUTE).pack(pady=18)
+            return
+        for col in range(4):
+            self.gallery_grid.grid_columnconfigure(col, weight=1)
+        for i, item in enumerate(items):
+            path = item["path"]
+            card = ctk.CTkFrame(self.gallery_grid, fg_color=CARD2, corner_radius=12,
+                                border_width=1, border_color="#303342")
+            card.grid(row=i // 4, column=i % 4, sticky="nsew", padx=5, pady=6)
+            card.grid_columnconfigure(0, weight=1)
+            if item.get("frame") is not None:
+                thumb = item["frame"].copy()
+                thumb.thumbnail((170, 230), Image.Resampling.LANCZOS)
+                image = ctk.CTkImage(light_image=thumb, dark_image=thumb, size=(150, 190))
+                self.gallery_images.append(image)
+                preview = ctk.CTkLabel(card, image=image, text="", cursor="hand2")
+            else:
+                preview = ctk.CTkLabel(card, text="🎬\nНет превью", height=190,
+                                       font=self.FB, text_color=MUTE)
+            preview.grid(row=0, column=0, sticky="ew", padx=5, pady=(5, 2))
+            preview.bind("<Double-Button-1>", lambda _e, p=path: self.open_clip(p))
+            name = os.path.basename(path)
+            if len(name) > 24:
+                name = name[:21] + "…"
+            ctk.CTkLabel(card, text=name, font=self.FS, text_color=TXT,
+                         wraplength=145).grid(row=1, column=0, sticky="w", padx=8, pady=(3, 0))
+            seconds = int(item.get("duration") or 0)
+            mm, ss = divmod(seconds, 60)
+            ctk.CTkLabel(card, text=f"{mm}:{ss:02d} · {os.path.getsize(path)//(1024*1024)} МБ",
+                         font=self.FS, text_color=MUTE).grid(row=2, column=0, sticky="w", padx=8, pady=(0, 4))
+            v = tk.BooleanVar(value=False)
+            self.gallery_vars.append((path, v))
+            ctk.CTkCheckBox(card, text="Выбрать", variable=v, font=self.FS,
+                            fg_color=ACC, hover_color=ACC_H).grid(row=3, column=0, sticky="w", padx=7, pady=3)
+            actions = ctk.CTkFrame(card, fg_color="transparent")
+            actions.grid(row=4, column=0, sticky="ew", padx=5, pady=(2, 6))
+            self.btn(actions, "▶ Открыть", lambda p=path: self.open_clip(p), height=30).pack(side="left", expand=True, fill="x", padx=(0, 3))
+            self.btn(actions, "🗑", lambda p=path: self.delete_clip(p), height=30, width=38).pack(side="left")
+
+    def open_clip(self, path):
+        if not os.path.isfile(path):
+            messagebox.showwarning("Клип", "Файл уже не найден.")
+            self.refresh_gallery()
+            return
+        try:
+            if sys.platform.startswith("win"):
+                os.startfile(path)
+            elif sys.platform == "darwin":
+                subprocess.Popen(["open", path])
+            else:
+                subprocess.Popen(["xdg-open", path])
+        except Exception as e:
+            messagebox.showerror("Не удалось открыть клип", str(e))
+
+    def delete_clip(self, path):
+        if not messagebox.askyesno("Удалить клип", f"Удалить файл {os.path.basename(path)}?"):
+            return
+        try:
+            os.remove(path)
+            self.log(f"Удалён клип: {os.path.basename(path)}")
+            self.refresh_gallery()
+        except OSError as e:
+            messagebox.showerror("Удаление", str(e))
+
+    def gallery_select_all(self):
+        if not self.gallery_vars:
+            return
+        new_value = not all(v.get() for _, v in self.gallery_vars)
+        for _, v in self.gallery_vars:
+            v.set(new_value)
+
+    def delete_selected_clips(self):
+        selected = [p for p, v in self.gallery_vars if v.get()]
+        if not selected:
+            messagebox.showinfo("Готовые клипы", "Сначала отметь клипы галочками.")
+            return
+        if not messagebox.askyesno("Удалить клипы", f"Удалить выбранные файлы ({len(selected)})?"):
+            return
+        errors = []
+        for path in selected:
+            try:
+                os.remove(path)
+            except OSError as e:
+                errors.append(f"{os.path.basename(path)}: {e}")
+        if errors:
+            messagebox.showwarning("Не всё удалено", "\n".join(errors[:8]))
+        self.refresh_gallery()
 
 
 if __name__ == "__main__":
