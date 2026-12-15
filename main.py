@@ -342,28 +342,6 @@ class App(ctk.CTk):
         self.mempty = ctk.CTkLabel(self.mlist, text="Моменты появятся здесь после поиска.", font=self.FS, text_color=MUTE)
         self.mempty.pack(pady=10)
 
-        # Галерея готовых роликов — появляется после рендера и при запуске,
-        # если в папке уже лежат ранее собранные клипы.
-        gc = self.card(p, "4. Готовые клипы")
-        top = ctk.CTkFrame(gc, fg_color="transparent")
-        top.pack(fill="x", padx=14, pady=(0, 8))
-        self.gallery_status = ctk.CTkLabel(top, text="Пока нет готовых клипов", font=self.FS, text_color=MUTE)
-        self.gallery_status.pack(side="left")
-        self.gallery_sort_menu = ctk.CTkOptionMenu(top, values=["Лучшие сверху", "По порядку"],
-            variable=self.gallery_sort, width=145, height=32, fg_color=CARD2,
-            button_color=CARD2, command=lambda _v: self._render_gallery_cards())
-        self.gallery_sort_menu.pack(side="right", padx=(6, 0))
-        self.btn(top, "↻ Обновить", self.refresh_gallery, height=32).pack(side="right", padx=4)
-        self.btn(top, "☑ Выбрать все", self.gallery_select_all, height=32).pack(side="right", padx=4)
-        self.btn(top, "📂 Открыть папку", self.open_out, height=32).pack(side="right", padx=4)
-        self.btn(top, "🗑 Удалить выбранные", self.delete_selected_clips, height=32).pack(side="right", padx=4)
-        self.gallery_grid = ctk.CTkFrame(gc, fg_color="transparent")
-        self.gallery_grid.pack(fill="x", padx=8, pady=(0, 12))
-        self.gallery_empty = ctk.CTkLabel(self.gallery_grid,
-            text="Готовые видео появятся здесь после сборки роликов.",
-            font=self.FS, text_color=MUTE)
-        self.gallery_empty.pack(pady=18)
-        self.after(500, self.refresh_gallery)
 
     # ---------- страница: оформление
     def _page_design(self, p):
@@ -468,6 +446,28 @@ class App(ctk.CTk):
         self.sec_my = ctk.CTkFrame(p, fg_color="transparent")
         self.sec_my.pack(fill="x")
         self.btn(p, "↻ Обновить список", self._build_library, height=34).pack(anchor="e", pady=(8, 12))
+
+        # Готовые клипы из папки результата показываются прямо во вкладке «Мои видео».
+        gc = self.card(p, "Готовые клипы — автоматически сохраняются сюда")
+        top = ctk.CTkFrame(gc, fg_color="transparent")
+        top.pack(fill="x", padx=14, pady=(0, 8))
+        self.gallery_status = ctk.CTkLabel(top, text="Пока нет готовых клипов", font=self.FS, text_color=MUTE)
+        self.gallery_status.pack(side="left")
+        self.gallery_sort_menu = ctk.CTkOptionMenu(top, values=["Лучшие сверху", "По порядку"],
+            variable=self.gallery_sort, width=145, height=32, fg_color=CARD2,
+            button_color=CARD2, command=lambda _v: self._render_gallery_cards())
+        self.gallery_sort_menu.pack(side="right", padx=(6, 0))
+        self.btn(top, "↻ Обновить", self.refresh_gallery, height=32).pack(side="right", padx=4)
+        self.btn(top, "☑ Выбрать все", self.gallery_select_all, height=32).pack(side="right", padx=4)
+        self.btn(top, "📂 Открыть папку", self.open_out, height=32).pack(side="right", padx=4)
+        self.btn(top, "🗑 Удалить выбранные", self.delete_selected_clips, height=32).pack(side="right", padx=4)
+        self.gallery_grid = ctk.CTkFrame(gc, fg_color="transparent")
+        self.gallery_grid.pack(fill="x", padx=8, pady=(0, 12))
+        self.gallery_empty = ctk.CTkLabel(self.gallery_grid,
+            text="Готовые видео появятся здесь после сборки роликов.",
+            font=self.FS, text_color=MUTE)
+        self.gallery_empty.pack(pady=18)
+        self.after(500, self.refresh_gallery)
 
     def on_add_library_file(self):
         source = filedialog.askopenfilename(
