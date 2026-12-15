@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Нарезки со стримов: интерфейс."""
-import os, sys, queue, threading, subprocess, shutil
+import os, sys, json, queue, threading, subprocess, shutil
 import tkinter as tk
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
@@ -55,8 +55,10 @@ class App(ctk.CTk):
         self.FT = ctk.CTkFont(family="Segoe UI", size=25, weight="bold")
         self.FS = ctk.CTkFont(family="Segoe UI", size=12)
         self._vars()
+        self._settings_job = None
         self.v_ai = tk.BooleanVar(value=True)
         self._ui()
+        self._attach_settings_autosave()
         # Колесо мыши работает над всей областью прокрутки, а не только над полосой.
         self.bind_all("<MouseWheel>", self._on_mousewheel, add="+")
         self.bind_all("<Button-4>", self._on_mousewheel, add="+")
@@ -71,6 +73,7 @@ class App(ctk.CTk):
         threading.Thread(target=core.kill_orphans, daemon=True).start()
 
     def on_close(self):
+        self._save_settings()
         core.CANCEL.set()
         core.kill_ffmpeg()
         self.destroy()
@@ -94,6 +97,73 @@ class App(ctk.CTk):
         self.v_sub_lang = tk.StringVar(value="Авто")
         for v in (self.v_cap_all, self.v_size, self.v_pos, self.v_outline, self.v_font, self.v_camw, self.v_top):
             v.trace_add("write", lambda *a: self._changed())
+        self._settings_path = os.path.join(HOME, "kl ipak_settings.json")
+        self._load_settings()
+
+    def _setting_vars(self):
+        return {
+            "v_cap_mode": self.v_cap_mode, "v_cap_all": self.v_cap_all,
+            "v_size": self.v_size, "v_pos": self.v_pos, "v_outline": self.v_outline,
+            "v_font": self.v_font, "v_cam": self.v_cam, "v_camw": self.v_camw,
+            "v_top": self.v_top, "v_stream": self.v_stream, "v_asmr": self.v_asmr,
+            "v_out": self.v_out, "v_motion": self.v_motion,
+            "v_auto_subs": self.v_auto_subs, "v_sub_lang": self.v_sub_lang,
+        }
+
+    def _load_settings(self):
+        try:
+            with open(self._settings_path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            for name, var in self._setting_vars().items():
+                if name in data.get("variables", {}):
+                    try:
+                        var.set(data["variables"][name])
+                    except (tk.TclError, TypeError, ValueError):
+                        pass
+            self.rect = tuple(data.get("rect", self.rect))
+            self.captions = {int(k): str(v) for k, v in data.get("captions", {}).items()}
+            self.cap_all = str(data.get("cap_all", self.cap_all))
+            self.bg_sel = set(data.get("bg_sel", self.bg_sel))
+            geometry = data.get("geometry")
+            if isinstance(geometry, str) and "x" in geometry:
+                self.geometry(geometry)
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError, TypeError) as e:
+            print("Не удалось загрузить настройки Klipak:", e)
+
+    def _attach_settings_autosave(self):
+        for var in self._setting_vars().values():
+            var.trace_add("write", lambda *args: self._schedule_settings_save())
+        self._schedule_settings_save()
+
+    def _schedule_settings_save(self):
+        if self._settings_job is not None:
+            try:
+                self.after_cancel(self._settings_job)
+            except Exception:
+                pass
+        self._settings_job = self.after(500, self._save_settings)
+
+    def _save_settings(self):
+        self._settings_job = None
+        try:
+            os.makedirs(HOME, exist_ok=True)
+            data = {
+                "version": 1,
+                "variables": {name: var.get() for name, var in self._setting_vars().items()},
+                "rect": list(self.rect),
+                "captions": {str(k): v for k, v in self.captions.items()},
+                "cap_all": self.cap_all,
+                "bg_sel": sorted(self.bg_sel),
+                "geometry": self.geometry(),
+            }
+            temp_path = self._settings_path + ".tmp"
+            with open(temp_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=2)
+            os.replace(temp_path, self._settings_path)
+        except (OSError, tk.TclError, TypeError, ValueError) as e:
+            print("Не удалось сохранить настройки Klipak:", e)
 
     # ---------- каркас
     def card(self, parent, title=None, pad=(0, 12)):
