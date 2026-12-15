@@ -165,7 +165,8 @@ class App(ctk.CTk):
                      text_color=MUTE).pack(anchor="w", padx=18, pady=(20, 10))
         self.nav = {}
         for key, txt in (("search", "⌕   Поиск и нарезка"), ("design", "✦   Дизайн клипов"),
-                         ("bg", "▧   Нижний слой"), ("general", "⚙   Все настройки")):
+                         ("bg", "✧   Анимации"), ("library", "▧   Мои видео"),
+                         ("general", "⚙   Все настройки")):
             b = ctk.CTkButton(side, text=txt, anchor="w", height=42, corner_radius=9,
                               font=self.F, fg_color="transparent", hover_color="#18364A",
                               border_width=1, border_color="transparent",
@@ -187,7 +188,7 @@ class App(ctk.CTk):
         center.grid_columnconfigure(0, weight=1)
         center.grid_rowconfigure(0, weight=1)
         self.pages = {}
-        for key, scroll in (("search", True), ("design", True), ("bg", True), ("general", False)):
+        for key, scroll in (("search", True), ("design", True), ("bg", True), ("library", True), ("general", True)):
             host = ctk.CTkFrame(center, fg_color="transparent")
             host.grid(row=0, column=0, sticky="nsew")
             inner = ctk.CTkScrollableFrame(host, fg_color="transparent") if scroll else ctk.CTkFrame(host, fg_color="transparent")
@@ -196,6 +197,7 @@ class App(ctk.CTk):
         self._page_search(self.pages["search"][1])
         self._page_design(self.pages["design"][1])
         self._page_bg(self.pages["bg"][1])
+        self._page_library(self.pages["library"][1])
         self._page_general(self.pages["general"][1])
 
         log_panel = ctk.CTkFrame(center, fg_color=CARD, corner_radius=14)
@@ -433,23 +435,47 @@ class App(ctk.CTk):
 
     # ---------- страница: фон снизу
     def _page_bg(self, p):
-        self.bgp = p
-        ctk.CTkLabel(p, text="Соберите собственный нижний слой: выберите анимации или добавьте свои видео. Для каждого клипа можно использовать случайный вариант.",
-                     font=self.FS, text_color=MUTE, anchor="w").pack(fill="x", pady=(0, 8))
-        c = self.card(p, "Добавить свой ролик по ссылке (YouTube и другие)")
-        f = ctk.CTkFrame(c, fg_color="transparent")
-        f.pack(fill="x", padx=18, pady=(0, 6))
-        self.lib_url = ctk.CTkEntry(f, placeholder_text="Ссылка на видео (например, ASMR или satisfying)", height=40, corner_radius=12, fg_color=CARD2, border_width=0)
-        self.lib_url.pack(side="left", fill="x", expand=True)
-        self.b_lib = self.btn(f, "Скачать", self.on_lib, accent=True, width=110)
-        self.b_lib.pack(side="left", padx=(8, 0))
-        self.busy_btns.append(self.b_lib)
-        ctk.CTkLabel(c, text="Используй только те видео, на которые у тебя есть права. Ролик сохранится в папку ASMR и появится плиткой ниже.",
-                     font=self.FS, text_color=MUTE, wraplength=640, justify="left").pack(anchor="w", padx=18, pady=(0, 14))
-        self.sec_my = ctk.CTkFrame(p, fg_color="transparent")
-        self.sec_my.pack(fill="x")
+        # Здесь только встроенные анимации. Пользовательские видео вынесены в отдельную вкладку.
+        ctk.CTkLabel(p, text="Анимации для нижнего слоя",
+                     font=self.FT, text_color=TXT).pack(anchor="w", pady=(4, 2))
+        ctk.CTkLabel(p, text="Выбери один или несколько вариантов. Свои ролики добавляются отдельно во вкладке «Мои видео».",
+                     font=self.FS, text_color=MUTE, anchor="w", wraplength=760).pack(fill="x", pady=(0, 10))
         self.sec_anim = ctk.CTkFrame(p, fg_color="transparent")
         self.sec_anim.pack(fill="x")
+
+    def _page_library(self, p):
+        ctk.CTkLabel(p, text="Мои видео",
+                     font=self.FT, text_color=TXT).pack(anchor="w", pady=(4, 2))
+        ctk.CTkLabel(p, text="Добавляй собственные ролики по ссылке или из папки. Отмеченные видео будут доступны как нижний слой при сборке клипов.",
+                     font=self.FS, text_color=MUTE, anchor="w", wraplength=760).pack(fill="x", pady=(0, 10))
+        c = self.card(p, "Добавить видео по ссылке")
+        f = ctk.CTkFrame(c, fg_color="transparent")
+        f.pack(fill="x", padx=18, pady=(0, 8))
+        self.lib_url = ctk.CTkEntry(f, placeholder_text="Ссылка на видео (YouTube и другие поддерживаемые сайты)",
+                                   height=40, corner_radius=10, fg_color=CARD2, border_width=0)
+        self.lib_url.pack(side="left", fill="x", expand=True)
+        self.b_lib = self.btn(f, "＋ Добавить видео", self.on_lib, accent=True, width=150)
+        self.b_lib.pack(side="left", padx=(8, 0))
+        self.busy_btns.append(self.b_lib)
+        ctk.CTkLabel(c, text="Добавляй только видео, которые разрешено использовать. Они сохраняются локально на твоём компьютере.",
+                     font=self.FS, text_color=MUTE, wraplength=720, justify="left").pack(anchor="w", padx=18, pady=(0, 12))
+        f = ctk.CTkFrame(p, fg_color="transparent")
+        f.pack(fill="x", pady=(0, 8))
+        ctk.CTkLabel(f, text="Папка библиотеки", font=self.FB, text_color=TXT).pack(side="left")
+        self.btn(f, "📂 Открыть папку", lambda: self._open_library_folder(), height=32).pack(side="right")
+        self.sec_my = ctk.CTkFrame(p, fg_color="transparent")
+        self.sec_my.pack(fill="x")
+        self.btn(p, "↻ Обновить список", self._build_library, height=34).pack(anchor="e", pady=(8, 12))
+
+    def _open_library_folder(self):
+        path = self.v_asmr.get()
+        os.makedirs(path, exist_ok=True)
+        if sys.platform.startswith("win"):
+            os.startfile(path)
+        elif sys.platform == "darwin":
+            subprocess.Popen(["open", path])
+        else:
+            subprocess.Popen(["xdg-open", path])
 
     def _tile(self, parent, key, label, pil, r, c):
         f = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=14, border_width=3, border_color=BG, width=158, height=150)
@@ -482,7 +508,6 @@ class App(ctk.CTk):
                 self.anim_frames[name] = fr
                 self._tile(g, name, name, fr.resize((148, 100)), i // 4, i % 4)
             self.update_idletasks()
-        self._build_library()
         self._refresh_tiles()
         self.update_preview()
 
@@ -521,9 +546,9 @@ class App(ctk.CTk):
         url = self.lib_url.get().strip()
         if not url:
             return
-        self.log("Скачиваю ролик для низа...")
+        self.log("Добавляю видео в библиотеку...")
         self.progress_info.configure(text="Подготовка загрузки…")
-        self.bg(lambda: download_library(url, self.v_asmr.get(), self._lg, self._lp), lambda p: (self.progress_info.configure(text="Загрузка завершена"), self._build_library(), self._refresh_tiles()))
+        self.bg(lambda: download_library(url, self.v_asmr.get(), self._lg, self._lp), lambda path: (self.progress_info.configure(text="Видео добавлено в библиотеку"), self.lib_url.delete(0, "end"), self._build_library(), self._refresh_tiles()))
 
     # ---------- страница: общее
     def _page_general(self, p):
@@ -558,7 +583,7 @@ class App(ctk.CTk):
         section("webcam", "Вебка", "Положение, размер и компоновка веб-камеры.", "design", "▧")
         section("text", "Текст", "Надписи на клипах, размер, положение и шрифт.", "design", "A")
         section("subs", "Субтитры", "Автоматические субтитры и язык распознавания.", "search", "CC")
-        section("media", "Картинка и видео", "Свои видео, анимации и нижний слой.", "bg", "▧")
+        section("media", "Мои видео", "Добавление и управление собственными видео для нижнего слоя.", "library", "▧")
         section("effects", "Эффекты и уникализация", "Настройки оформления и дополнительные визуальные элементы.", "design", "✦")
         section("folders", "Папки и сеть", "Пути сохранения файлов и необязательный прокси.", "general", "⚙")
 
