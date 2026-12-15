@@ -170,7 +170,7 @@ class App(ctk.CTk):
                          ("general", "⚙   Все настройки")):
             b = ctk.CTkButton(side, text=txt, anchor="w", height=42, corner_radius=9,
                               font=self.F, fg_color="transparent", hover_color="#18364A",
-                              border_width=1, border_color=SIDE,
+                              border_width=0, border_color=SIDE,
                               text_color=TXT, command=lambda k=key: self.show(k))
             b.pack(fill="x", padx=10, pady=3)
             self.nav[key] = b
@@ -277,7 +277,7 @@ class App(ctk.CTk):
         for k, b in self.nav.items():
             b.configure(fg_color=ACC2 if k == key else "transparent",
                          hover_color=HOT_H if k == key else "#18364A",
-                         border_color=HOT_H if k == key else "transparent",
+                         border_color=HOT_H if k == key else SIDE,
                          text_color="white" if k == key else MUTE)
 
     # ---------- страница: поиск
@@ -641,7 +641,7 @@ class App(ctk.CTk):
             active = (k == key) or (key == "general" and k == "general")
             b.configure(fg_color=ACC2 if active else "transparent",
                          hover_color=HOT_H if active else "#18364A",
-                         border_color=HOT_H if active else "transparent",
+                         border_color=HOT_H if active else SIDE,
                          text_color="white" if active else MUTE)
 
     # ---------- предпросмотр
