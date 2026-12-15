@@ -540,22 +540,56 @@ class App(ctk.CTk):
         self.update_preview()
 
     def _build_library(self):
+        self._library_request += 1
+        request_id = self._library_request
         for w in self.sec_my.winfo_children():
             w.destroy()
         for k in [k for k in self.tiles if k == MY or k.startswith("file:")]:
             self.tiles.pop(k, None)
-        g = self._section(self.sec_my, "Мои видео")
-        self._tile(g, MY, "Любое из моих", None, 0, 0)
-        files = library(self.v_asmr.get())
-        for i, f in enumerate(files, 1):
-            key = "file:" + f
-            if f not in self.lib_cache:
-                try:
-                    self.lib_cache[f] = get_frame(f, 1)
-                except Exception:
-                    self.lib_cache[f] = None
-            self._tile(g, key, os.path.splitext(os.path.basename(f))[0][:40], self.lib_cache[f].resize((148, 100)) if self.lib_cache[f] else None, i // 4, i % 4)
+        grid = self._section(self.sec_my, "Мои видео")
+        self._tile(grid, MY, "Любое из моих", None, 0, 0)
+        try:
+            files = library(self.v_asmr.get())
+        except Exception as e:
+            self.log("Не удалось прочитать библиотеку: " + str(e))
+            files = []
+        status = ctk.CTkLabel(self.sec_my, text="Загружаю миниатюры…" if files else "Папка пока пустая",
+                              font=self.FS, text_color=MUTE)
+        status.pack(anchor="w", padx=8, pady=8)
+        def load_thumbnails():
+            result = []
+            for path in files:
+                frame = self.lib_cache.get(path)
+                if frame is None:
+                    try:
+                        frame = get_frame(path, 1)
+                    except Exception:
+                        frame = None
+                result.append((path, frame))
+            self.q.put(("callback", lambda: self._library_loaded(request_id, result, status)))
+        if files:
+            threading.Thread(target=load_thumbnails, daemon=True).start()
+        else:
+            self.bg_sel = {k for k in self.bg_sel if k in self.tiles} or {"Шарик и кольца"}
+
+    def _library_loaded(self, request_id, result, status):
+        if request_id != self._library_request or not self.winfo_exists():
+            return
+        try:
+            status.destroy()
+        except Exception:
+            pass
+        grid = next((w for w in self.sec_my.winfo_children() if isinstance(w, ctk.CTkFrame)), None)
+        if grid is None:
+            return
+        for i, (path, frame) in enumerate(result, 1):
+            self.lib_cache[path] = frame
+            thumb = frame.resize((148, 100)) if frame else None
+            self._tile(grid, "file:" + path, os.path.splitext(os.path.basename(path))[0][:40],
+                       thumb, i // 4, i % 4)
         self.bg_sel = {k for k in self.bg_sel if k in self.tiles} or {"Шарик и кольца"}
+        self._refresh_tiles()
+        self._changed()
 
     def _toggle_bg(self, key):
         if key in self.bg_sel:
