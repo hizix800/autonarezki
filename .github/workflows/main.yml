@@ -33,6 +33,29 @@ jobs:
           files=( *.ttf )
           if (( ${#files[@]} )); then mv "${files[@]}" fonts/; fi
 
+      - name: Create Klipak app icon
+        shell: pwsh
+        run: |
+          python -m pip install pillow
+          @'
+          from PIL import Image, ImageDraw
+          from pathlib import Path
+          S = 512
+          im = Image.new("RGBA", (S, S), (9, 6, 17, 255))
+          d = ImageDraw.Draw(im)
+          d.rounded_rectangle((12, 12, 500, 500), radius=112, fill=(12, 8, 24), outline=(139, 44, 255), width=18)
+          # Stylized clapperboard
+          d.rounded_rectangle((92, 150, 420, 390), radius=32, fill=(24, 13, 45), outline=(173, 105, 255), width=15)
+          d.polygon([(105, 145), (385, 72), (416, 162), (136, 235)], fill=(205, 164, 255), outline=(139, 44, 255))
+          d.polygon([(135, 250), (195, 220), (265, 350), (205, 380)], fill=(139, 44, 255))
+          d.polygon([(235, 250), (300, 220), (370, 350), (305, 380)], fill=(139, 44, 255))
+          d.polygon([(215, 260), (215, 360), (305, 310)], fill=(255, 255, 255))
+          im.save("assets/klipak.png")
+          im.save("assets/klipak.ico", sizes=[(256,256),(128,128),(64,64),(48,48),(32,32),(16,16)])
+          '@ | Set-Content create_icon.py -Encoding utf8
+          New-Item -ItemType Directory -Force assets | Out-Null
+          python create_icon.py
+
       - name: Download Deno (needed for YouTube)
         shell: bash
         run: |
@@ -50,7 +73,7 @@ jobs:
         shell: pwsh
         run: |
           pyinstaller --noconfirm --clean --onefile --windowed `
-            --name NarezkiStreamov `
+            --name Klipak --icon assets/klipak.ico `
             --collect-all imageio_ffmpeg --collect-all yt_dlp `
             --collect-all yt_dlp_ejs --collect-all customtkinter `
             --collect-all faster_whisper --collect-all ctranslate2 `
@@ -64,8 +87,8 @@ jobs:
           $ErrorActionPreference = "Stop"
           $package = "dist/package"
           New-Item -ItemType Directory -Force -Path $package | Out-Null
-          Copy-Item "dist/NarezkiStreamov.exe" "$package/NarezkiStreamov.exe"
-          $hash = (Get-FileHash "$package/NarezkiStreamov.exe" -Algorithm SHA256).Hash.ToLower()
+          Copy-Item "dist/Klipak.exe" "$package/Klipak.exe"
+          $hash = (Get-FileHash "$package/Klipak.exe" -Algorithm SHA256).Hash.ToLower()
           "$hash  NarezkiStreamov.exe" | Set-Content "$package/SHA256SUMS.txt" -Encoding ascii
           @'
           AutoNarezki — Windows build
@@ -80,7 +103,7 @@ jobs:
           antivirus detection. The checksum confirms file integrity, not that
           the file is malware-free.
           '@ | Set-Content "$package/READ-ME-FIRST.txt" -Encoding utf8
-          Compress-Archive -Path "$package/*" -DestinationPath "dist/NarezkiStreamov-windows.zip" -Force
+          Compress-Archive -Path "$package/*" -DestinationPath "dist/Klipak-windows.zip" -Force
           "SHA256: $hash" | Write-Output
 
       - name: Attest executable provenance
@@ -91,7 +114,7 @@ jobs:
       - name: Upload Windows package
         uses: actions/upload-artifact@v4
         with:
-          name: NarezkiStreamov-windows
+          name: Klipak-windows
           path: dist/NarezkiStreamov-windows.zip
           if-no-files-found: error
           compression-level: 0
