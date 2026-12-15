@@ -88,14 +88,15 @@ jobs:
           $package = "dist/package"
           New-Item -ItemType Directory -Force -Path $package | Out-Null
           Copy-Item "dist/Klipak.exe" "$package/Klipak.exe"
+          Copy-Item "assets/klipak.png" "$package/klipak.png"
           $hash = (Get-FileHash "$package/Klipak.exe" -Algorithm SHA256).Hash.ToLower()
-          "$hash  NarezkiStreamov.exe" | Set-Content "$package/SHA256SUMS.txt" -Encoding ascii
+          "$hash  Klipak.exe" | Set-Content "$package/SHA256SUMS.txt" -Encoding ascii
           @'
-          AutoNarezki — Windows build
+          Klipak — Windows build
 
           1. Extract this ZIP into a folder.
-          2. Verify NarezkiStreamov.exe with SHA256SUMS.txt:
-             certutil -hashfile NarezkiStreamov.exe SHA256
+          2. Verify Klipak.exe with SHA256SUMS.txt:
+             certutil -hashfile Klipak.exe SHA256
           3. Run the EXE only if the displayed SHA-256 value matches the file.
 
           This build is not code-signed. Windows SmartScreen or your browser may
@@ -109,12 +110,12 @@ jobs:
       - name: Attest executable provenance
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: dist/NarezkiStreamov.exe
+          subject-path: dist/Klipak.exe
 
       - name: Upload Windows package
         uses: actions/upload-artifact@v4
         with:
           name: Klipak-windows
-          path: dist/NarezkiStreamov-windows.zip
+          path: dist/Klipak-windows.zip
           if-no-files-found: error
           compression-level: 0
