@@ -527,24 +527,77 @@ class App(ctk.CTk):
 
     # ---------- страница: общее
     def _page_general(self, p):
-        c = self.card(p, "Папки")
+        # Центр управления настройками: единая страница с раскрывающимися разделами.
+        ctk.CTkLabel(p, text="Все настройки", font=self.FT, text_color=TXT).pack(anchor="w", padx=4, pady=(4, 2))
+        ctk.CTkLabel(p, text="Выбери нужный раздел. Настройки сохраняют связь с основными экранами приложения.",
+                     font=self.FS, text_color=MUTE).pack(anchor="w", padx=4, pady=(0, 12))
+
+        self.settings_sections = {}
+
+        def section(key, title, subtitle, target, icon):
+            card = ctk.CTkFrame(p, fg_color=CARD, corner_radius=14,
+                                border_width=1, border_color=BORDER)
+            card.pack(fill="x", pady=5)
+            head = ctk.CTkFrame(card, fg_color="transparent")
+            head.pack(fill="x", padx=14, pady=10)
+            ctk.CTkLabel(head, text=icon, font=self.FB, text_color=ACC2,
+                         width=28).pack(side="left")
+            labels = ctk.CTkFrame(head, fg_color="transparent")
+            labels.pack(side="left", fill="x", expand=True)
+            ctk.CTkLabel(labels, text=title, font=self.FB, text_color=TXT,
+                         anchor="w").pack(anchor="w")
+            ctk.CTkLabel(labels, text=subtitle, font=self.FS, text_color=MUTE,
+                         anchor="w").pack(anchor="w", pady=(2, 0))
+            ctk.CTkLabel(head, text="›", font=self.FB, text_color=MUTE).pack(side="right")
+            self.btn(card, "Открыть раздел", lambda k=target: self.show(k),
+                     height=32, width=150).pack(anchor="e", padx=14, pady=(0, 10))
+            self.settings_sections[key] = card
+
+        section("presets", "Пресеты", "Быстрый переход к настройкам оформления и раскладки.", "design", "▤")
+        section("frame", "Кадр", "Формат, расположение и параметры кадрирования.", "design", "▣")
+        section("webcam", "Вебка", "Положение, размер и компоновка веб-камеры.", "design", "▧")
+        section("text", "Текст", "Надписи на клипах, размер, положение и шрифт.", "design", "A")
+        section("subs", "Субтитры", "Автоматические субтитры и язык распознавания.", "search", "CC")
+        section("media", "Картинка и видео", "Свои видео, анимации и нижний слой.", "bg", "▧")
+        section("effects", "Эффекты и уникализация", "Настройки оформления и дополнительные визуальные элементы.", "design", "✦")
+        section("folders", "Папки и сеть", "Пути сохранения файлов и необязательный прокси.", "general_details", "⚙")
+
+        # Дополнительные параметры приложения, которые не относятся к визуальным разделам.
+        self.details_host = ctk.CTkFrame(p, fg_color="transparent")
+        self.details_host.pack(fill="x", pady=(8, 0))
+        c = self.card(self.details_host, "Папки")
         for label, var in (("Папка с моими видео для низа", self.v_asmr), ("Папка для готовых роликов", self.v_out)):
             f = ctk.CTkFrame(c, fg_color="transparent")
             f.pack(fill="x", padx=18, pady=4)
             ctk.CTkLabel(f, text=label, width=210, anchor="w", font=self.F, text_color=MUTE).pack(side="left")
             ctk.CTkEntry(f, textvariable=var, height=38, corner_radius=10, fg_color=CARD2, border_width=0).pack(side="left", fill="x", expand=True)
             self.btn(f, "Выбрать…", lambda v=var: self._pick(v), height=38).pack(side="left", padx=(8, 0))
-        ctk.CTkFrame(c, height=10, fg_color="transparent").pack()
-        c = self.card(p, "Сеть")
-        ctk.CTkLabel(c, text="Нужно, только если YouTube не открывается без VPN. Пример: socks5://127.0.0.1:1080 (адрес даёт твой VPN или прокси).",
+        c = self.card(self.details_host, "Сеть")
+        ctk.CTkLabel(c, text="Нужно, только если YouTube не открывается без VPN. Пример: socks5://127.0.0.1:1080.",
                      font=self.FS, text_color=MUTE, wraplength=640, justify="left").pack(anchor="w", padx=18)
         self.v_proxy = tk.StringVar()
         self.v_proxy.trace_add("write", lambda *a: setattr(core, "PROXY", self.v_proxy.get()))
-        ctk.CTkEntry(c, textvariable=self.v_proxy, placeholder_text="Прокси (необязательно)", height=38, corner_radius=10, fg_color=CARD2,
-                     border_width=0).pack(fill="x", padx=18, pady=(6, 14))
-        c = self.card(p, "О программе")
-        ctk.CTkLabel(c, text="Стрим сверху, анимации или твои видео снизу, вебка и надпись где нужно.\nВсе файлы хранятся у тебя на компьютере.",
+        ctk.CTkEntry(c, textvariable=self.v_proxy, placeholder_text="Прокси (необязательно)", height=38,
+                     corner_radius=10, fg_color=CARD2, border_width=0).pack(fill="x", padx=18, pady=(6, 14))
+        c = self.card(self.details_host, "О программе")
+        ctk.CTkLabel(c, text="Klipak — программа для нарезки видео и стримов. Все файлы остаются на твоём компьютере.",
                      font=self.F, text_color=MUTE, justify="left").pack(anchor="w", padx=18, pady=(0, 14))
+
+    def show(self, key):
+        # Внутренний раздел «Папки и сеть» раскрывает блоки на странице «Все настройки».
+        if key == "general_details":
+            if hasattr(self, "details_host"):
+                self.details_host.tkraise()
+                self.details_host.update_idletasks()
+            key = "general"
+        for k, (host, _) in self.pages.items():
+            host.grid() if k == key else host.grid_remove()
+        for k, b in self.nav.items():
+            active = (k == key) or (key == "general" and k == "general")
+            b.configure(fg_color=ACC2 if active else "transparent",
+                         hover_color=HOT_H if active else "#18364A",
+                         border_color=HOT_H if active else "transparent",
+                         text_color="white" if active else MUTE)
 
     # ---------- предпросмотр
     def design_opts(self):
