@@ -489,9 +489,9 @@ def build_cmd(video, st, ln, out, bottom, o, cap=None, bottom_ss=0, subtitles=No
     else:
         g += "[v0]null[v]"
     if subtitles:
-        style = (r"FontName=Montserrat\\,FontSize=20\\,PrimaryColour=&H00FFFFFF"
-                 r"\\,OutlineColour=&H80000000\\,BorderStyle=1\\,Outline=3"
-                 r"\\,Shadow=1\\,Alignment=2\\,MarginV=100")
+        style = (r"FontName=Montserrat\,FontSize=20\,PrimaryColour=&H00FFFFFF"
+                 r"\,OutlineColour=&H80000000\,BorderStyle=1\,Outline=3"
+                 r"\,Shadow=1\,Alignment=2\,MarginV=100")
         g += (";[v]subtitles=filename='" + subtitle_filter_path(subtitles)
               + "':force_style='" + style + "'[vsub]")
         video_map = "[vsub]"
@@ -605,8 +605,10 @@ def transcribe_clip(video, start, length, log, language="auto"):
         added = False
         for word in words:
             word_text = (getattr(word, "word", "") or "").strip()
-            wa = max(0.0, float(getattr(word, "start", a) or a))
-            wb = min(length, float(getattr(word, "end", b) or b))
+            word_start = getattr(word, "start", None)
+            word_end = getattr(word, "end", None)
+            wa = max(0.0, float(a if word_start is None else word_start))
+            wb = min(length, float(b if word_end is None else word_end))
             if word_text and wb > wa:
                 result.append((wa, wb, word_text))
                 added = True
@@ -647,7 +649,7 @@ def subtitle_filter_path(path):
 
 def render(video, moments, idxs, o, log):
     os.makedirs(o["out_dir"], exist_ok=True)
-    sel = list(o.get("bg_sel") or [MY])
+    sel = list(o.get("bg_sel") or [None])
     done = []
     for k in idxs:
         if CANCEL.is_set():
