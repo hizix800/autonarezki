@@ -12,6 +12,10 @@ jobs:
   build:
     runs-on: windows-latest
     timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -44,20 +48,50 @@ jobs:
 
       - name: Build Windows EXE
         shell: pwsh
-        run: >-
-          pyinstaller --noconfirm --clean --onefile --windowed
-          --name NarezkiStreamov
-          --collect-all imageio_ffmpeg --collect-all yt_dlp
-          --collect-all yt_dlp_ejs --collect-all customtkinter
-          --collect-all faster_whisper --collect-all ctranslate2
-          --collect-all tokenizers
-          --hidden-import PIL._tkinter_finder
-          --add-data "fonts;fonts" --add-data "bin;bin" main.py
+        run: |
+          pyinstaller --noconfirm --clean --onefile --windowed `
+            --name NarezkiStreamov `
+            --collect-all imageio_ffmpeg --collect-all yt_dlp `
+            --collect-all yt_dlp_ejs --collect-all customtkinter `
+            --collect-all faster_whisper --collect-all ctranslate2 `
+            --collect-all tokenizers --collect-all onnxruntime `
+            --hidden-import PIL._tkinter_finder `
+            --add-data "fonts;fonts" --add-data "bin;bin" main.py
 
-      - name: Upload Windows EXE
+      - name: Package app and create checksum
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $package = "dist/package"
+          New-Item -ItemType Directory -Force -Path $package | Out-Null
+          Copy-Item "dist/NarezkiStreamov.exe" "$package/NarezkiStreamov.exe"
+          $hash = (Get-FileHash "$package/NarezkiStreamov.exe" -Algorithm SHA256).Hash.ToLower()
+          "$hash  NarezkiStreamov.exe" | Set-Content "$package/SHA256SUMS.txt" -Encoding ascii
+          @'
+          AutoNarezki — Windows build
+
+          1. Extract this ZIP into a folder.
+          2. Verify NarezkiStreamov.exe with SHA256SUMS.txt:
+             certutil -hashfile NarezkiStreamov.exe SHA256
+          3. Run the EXE only if the displayed SHA-256 value matches the file.
+
+          This build is not code-signed. Windows SmartScreen or your browser may
+          show a reputation warning for unsigned software. Do not bypass an
+          antivirus detection. The checksum confirms file integrity, not that
+          the file is malware-free.
+          '@ | Set-Content "$package/READ-ME-FIRST.txt" -Encoding utf8
+          Compress-Archive -Path "$package/*" -DestinationPath "dist/NarezkiStreamov-windows.zip" -Force
+          "SHA256: $hash" | Write-Output
+
+      - name: Attest executable provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: dist/NarezkiStreamov.exe
+
+      - name: Upload Windows package
         uses: actions/upload-artifact@v4
         with:
           name: NarezkiStreamov-windows
-          path: dist/NarezkiStreamov.exe
+          path: dist/NarezkiStreamov-windows.zip
           if-no-files-found: error
           compression-level: 0
