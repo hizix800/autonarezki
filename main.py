@@ -528,14 +528,29 @@ class App(ctk.CTk):
         return g
 
     def _build_gallery(self):
-        for cat, items in anims.CATS.items():
-            g = self._section(self.sec_anim, cat)
-            for i, (name, _, _) in enumerate(items):
-                draw, glow = anims.make(name, 1080, 960, 7)
-                fr = anims.frame(draw, glow, 2.2)
-                self.anim_frames[name] = fr
-                self._tile(g, name, name, fr.resize((148, 100)), i // 4, i % 4)
-            self.update_idletasks()
+        # Подготовка тяжёлых кадров анимаций не должна блокировать запуск окна.
+        if self._gallery_building:
+            return
+        self._gallery_building = True
+        def make_frames():
+            result = []
+            for cat, items in anims.CATS.items():
+                for i, (name, _, _) in enumerate(items):
+                    draw, glow = anims.make(name, 1080, 960, 7)
+                    result.append((cat, i, name, anims.frame(draw, glow, 2.2).resize((148, 100))))
+            self.q.put(("callback", lambda: self._gallery_frames_loaded(result)))
+        threading.Thread(target=make_frames, daemon=True).start()
+
+    def _gallery_frames_loaded(self, result):
+        self._gallery_building = False
+        groups = {}
+        for cat, i, name, frame in result:
+            groups.setdefault(cat, []).append((i, name, frame))
+        for cat, entries in groups.items():
+            grid = self._section(self.sec_anim, cat)
+            for i, name, frame in entries:
+                self.anim_frames[name] = frame.copy()
+                self._tile(grid, name, name, frame, i // 4, i % 4)
         self._refresh_tiles()
         self.update_preview()
 
