@@ -24,8 +24,8 @@ class App(ctk.CTk):
         ctk.set_appearance_mode("dark")
         super().__init__(fg_color=BG)
         self.title("Klipak — Video Editor")
-        self.geometry("1500x940")
-        self.minsize(1220, 780)
+        self.geometry("1440x900")
+        self.minsize(1100, 700)
         self.q = queue.Queue()
         self.video = None
         self.moments, self.m_frames, self.m_vars, self.m_cards, self.m_entries = [], [], [], [], []
@@ -97,7 +97,7 @@ class App(ctk.CTk):
 
     # ---------- каркас
     def card(self, parent, title=None, pad=(0, 12)):
-        f = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=18, border_width=1, border_color=BORDER)
+        f = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=16, border_width=1, border_color=BORDER)
         f.pack(fill="x", pady=pad)
         if title:
             ctk.CTkLabel(f, text=title, font=self.FB, text_color=TXT).pack(anchor="w", padx=18, pady=(14, 6))
@@ -146,7 +146,7 @@ class App(ctk.CTk):
         self.grid_rowconfigure(1, weight=1)
         self.grid_rowconfigure(2, weight=0)
 
-        header = ctk.CTkFrame(self, fg_color="#111827", corner_radius=0, height=68,
+        header = ctk.CTkFrame(self, fg_color="#101722", corner_radius=0, height=72,
                               border_width=0, border_color=BORDER)
         header.grid(row=0, column=0, columnspan=3, sticky="ew")
         header.grid_propagate(False)
@@ -790,16 +790,21 @@ class App(ctk.CTk):
 
     def update_preview(self):
         self._pv_job = None
+        if not self.winfo_exists():
+            return
         src = self.stream_img
         if src is None:
             if self._placeholder_img is None:
-                self._placeholder_img = Image.new("RGB", (640, 360), (38, 44, 66))
+                self._placeholder_img = Image.new("RGB", (640, 360), (25, 31, 43))
                 ImageDraw.Draw(self._placeholder_img).text((235, 175), "Здесь будет кадр стрима", fill=(150, 160, 190))
             src = self._placeholder_img
-        im = compose_preview(src, self._bottom_img(), self.design_opts(), self._cur_text())
-        im.thumbnail((self.pv_w, self.pv_h))
-        self.pv_img = ImageTk.PhotoImage(im)
-        self.pv.configure(image=self.pv_img)
+        try:
+            im = compose_preview(src, self._bottom_img(), self.design_opts(), self._cur_text())
+            im.thumbnail((self.pv_w, self.pv_h))
+            self.pv_img = ImageTk.PhotoImage(im)
+            self.pv.configure(image=self.pv_img)
+        except Exception as e:
+            self.log("Не удалось обновить предпросмотр: " + str(e))
 
     def _pv_drag(self, e):
         self.v_pos.set(max(0, min(100, e.y / self.pv_h * 100)))
