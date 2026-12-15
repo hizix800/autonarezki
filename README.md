@@ -1,4 +1,4 @@
-# Нарезки со стримов
+# Klipak — Video Editor\n\n<p align="center">\n  <img src="assets/klipak.svg" alt="Klipak" width="220">\n</p>\n\n<p align="center"><b>Нарезай. Создавай. Залетай.</b></p>\n\n**Klipak** — приложение для автоматической нарезки видео и стримов на вертикальные ролики 9:16.
 
 Десктопное приложение для создания вертикальных роликов 9:16 из видео и записей стримов.
 
@@ -34,11 +34,11 @@ pip install -r requirements.txt
 python main.py
 ```
 
-Шрифты находятся в `fonts/`. Программа хранит рабочие файлы, загруженные видео и готовые ролики в домашней папке пользователя `NarezkiStreamov`.
+Шрифты находятся в `fonts/`. Программа хранит рабочие файлы, загруженные видео и готовые ролики в домашней папке пользователя `Klipak`.
 
 ## Сборка
 
-GitHub Actions собирает приложение для Windows при push в `main` или вручную через **Actions → build-windows → Run workflow**. Готовый EXE появится в артефактах запуска workflow.
+GitHub Actions собирает приложение для Windows при push в `main` или вручную через **Actions → build-windows → Run workflow**. Готовый файл `Klipak.exe` и архив `Klipak-windows.zip` появятся в артефактах запуска workflow под названием **Klipak-windows**. Приложение использует фирменную фиолетовую иконку Klipak.
 
 Для YouTube в сборку добавляется Deno, который используется `yt-dlp` для выполнения JavaScript-проверок.
 
