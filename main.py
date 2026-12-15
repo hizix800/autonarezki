@@ -153,7 +153,7 @@ class App(ctk.CTk):
                      text_color=ACC2).pack(side="left", padx=(0, 18))
         ctk.CTkLabel(header, text="Twitch  /  Kick  /  YouTube  /  VK",
                      font=self.FS, text_color=MUTE).pack(side="left")
-        self.btn(header, "⚙ Настройки", lambda: self.show("general"), width=112,
+        self.btn(header, "⚙ Все настройки", lambda: self.show("general"), width=112,
                  height=32).pack(side="right", padx=14, pady=12)
         ctk.CTkLabel(header, text="● AI ENGINE READY",
                      font=self.FS, text_color=SUCCESS).pack(side="right", padx=12)
@@ -165,7 +165,7 @@ class App(ctk.CTk):
                      text_color=MUTE).pack(anchor="w", padx=18, pady=(20, 10))
         self.nav = {}
         for key, txt in (("search", "⌕   Поиск и нарезка"), ("design", "✦   Дизайн клипов"),
-                         ("bg", "▧   Нижний слой"), ("general", "⚙   Настройки")):
+                         ("bg", "▧   Нижний слой"), ("general", "⚙   Все настройки")):
             b = ctk.CTkButton(side, text=txt, anchor="w", height=42, corner_radius=9,
                               font=self.F, fg_color="transparent", hover_color="#18364A",
                               border_width=1, border_color="transparent",
@@ -560,7 +560,7 @@ class App(ctk.CTk):
         section("subs", "Субтитры", "Автоматические субтитры и язык распознавания.", "search", "CC")
         section("media", "Картинка и видео", "Свои видео, анимации и нижний слой.", "bg", "▧")
         section("effects", "Эффекты и уникализация", "Настройки оформления и дополнительные визуальные элементы.", "design", "✦")
-        section("folders", "Папки и сеть", "Пути сохранения файлов и необязательный прокси.", "general_details", "⚙")
+        section("folders", "Папки и сеть", "Пути сохранения файлов и необязательный прокси.", "general", "⚙")
 
         # Дополнительные параметры приложения, которые не относятся к визуальным разделам.
         self.details_host = ctk.CTkFrame(p, fg_color="transparent")
@@ -584,12 +584,6 @@ class App(ctk.CTk):
                      font=self.F, text_color=MUTE, justify="left").pack(anchor="w", padx=18, pady=(0, 14))
 
     def show(self, key):
-        # Внутренний раздел «Папки и сеть» раскрывает блоки на странице «Все настройки».
-        if key == "general_details":
-            if hasattr(self, "details_host"):
-                self.details_host.tkraise()
-                self.details_host.update_idletasks()
-            key = "general"
         for k, (host, _) in self.pages.items():
             host.grid() if k == key else host.grid_remove()
         for k, b in self.nav.items():
