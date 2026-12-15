@@ -607,9 +607,6 @@ class App(ctk.CTk):
         ctk.CTkLabel(c, text="Разрешение исходного скачивания и компоновка вертикального клипа.",
                      font=self.FS, text_color=MUTE).pack(anchor="w", padx=18, pady=(0, 6))
         f = self.row(c, "Разрешение")
-        ctk.CTkOptionMenu(f, values=["480", "720", "1080"], width=120, height=36,
-                          fg_color=CARD2, button_color=CARD2,
-                          command=lambda v: self.height.set(v)).set(self.height.get())
         # Отдельный контрол связан с основным меню разрешения.
         self.general_height = ctk.CTkOptionMenu(f, values=["480", "720", "1080"], width=120, height=36,
             fg_color=CARD2, button_color=CARD2, command=lambda v: self.height.set(v))
@@ -699,6 +696,8 @@ class App(ctk.CTk):
         c = self.card(p, "О программе")
         ctk.CTkLabel(c, text="Klipak — программа для нарезки видео и стримов. Настройки применяются к текущей сборке клипа.",
             font=self.F, text_color=MUTE, justify="left", wraplength=700).pack(anchor="w", padx=18, pady=(0, 14))
+
+        self._refresh_settings_media()
 
     def _refresh_settings_media(self):
         try:
