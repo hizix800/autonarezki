@@ -1096,7 +1096,7 @@ class App(ctk.CTk):
             for source in paths:
                 if not source or not os.path.isfile(source):
                     continue
-                if os.path.commonpath([os.path.abspath(source), library_dir]) == library_dir:
+                if os.path.dirname(os.path.abspath(source)) == library_dir:
                     continue
                 name = os.path.basename(source)
                 target = os.path.join(library_dir, name)
