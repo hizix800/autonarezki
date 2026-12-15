@@ -170,7 +170,7 @@ class App(ctk.CTk):
                          ("general", "⚙   Все настройки")):
             b = ctk.CTkButton(side, text=txt, anchor="w", height=42, corner_radius=9,
                               font=self.F, fg_color="transparent", hover_color="#18364A",
-                              border_width=1, border_color="transparent",
+                              border_width=1, border_color=SIDE,
                               text_color=TXT, command=lambda k=key: self.show(k))
             b.pack(fill="x", padx=10, pady=3)
             self.nav[key] = b
