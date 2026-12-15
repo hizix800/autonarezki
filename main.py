@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Нарезки со стримов: интерфейс."""
-import os, sys, queue, threading, subprocess
+import os, sys, queue, threading, subprocess, shutil
 import tkinter as tk
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
@@ -463,10 +463,35 @@ class App(ctk.CTk):
         f = ctk.CTkFrame(p, fg_color="transparent")
         f.pack(fill="x", pady=(0, 8))
         ctk.CTkLabel(f, text="Папка библиотеки", font=self.FB, text_color=TXT).pack(side="left")
+        self.btn(f, "＋ Добавить файл", self.on_add_library_file, accent=True, height=32).pack(side="right", padx=(8, 0))
         self.btn(f, "📂 Открыть папку", lambda: self._open_library_folder(), height=32).pack(side="right")
         self.sec_my = ctk.CTkFrame(p, fg_color="transparent")
         self.sec_my.pack(fill="x")
         self.btn(p, "↻ Обновить список", self._build_library, height=34).pack(anchor="e", pady=(8, 12))
+
+    def on_add_library_file(self):
+        source = filedialog.askopenfilename(
+            title="Добавить видео в библиотеку",
+            filetypes=[("Видео", "*.mp4 *.mkv *.mov *.webm *.avi *.ts"), ("Все файлы", "*.*")]
+        )
+        if not source:
+            return
+        folder = self.v_asmr.get()
+        try:
+            os.makedirs(folder, exist_ok=True)
+            target = os.path.join(folder, os.path.basename(source))
+            if os.path.abspath(source) != os.path.abspath(target):
+                base, ext = os.path.splitext(target)
+                number = 2
+                while os.path.exists(target):
+                    target = f"{base} ({number}){ext}"
+                    number += 1
+                shutil.copy2(source, target)
+            self.log(f"Добавлено в библиотеку: {os.path.basename(target)}")
+            self._build_library()
+            self._refresh_tiles()
+        except OSError as e:
+            messagebox.showerror("Не удалось добавить видео", str(e))
 
     def _open_library_folder(self):
         path = self.v_asmr.get()
