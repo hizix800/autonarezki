@@ -489,7 +489,11 @@ def build_cmd(video, st, ln, out, bottom, o, cap=None, bottom_ss=0, subtitles=No
     else:
         g += "[v0]null[v]"
     if subtitles:
-        g += ";[v]subtitles=filename='" + subtitle_filter_path(subtitles) + "'[vsub]"
+        style = (r"FontName=Montserrat\\,FontSize=20\\,PrimaryColour=&H00FFFFFF"
+                 r"\\,OutlineColour=&H80000000\\,BorderStyle=1\\,Outline=3"
+                 r"\\,Shadow=1\\,Alignment=2\\,MarginV=100")
+        g += (";[v]subtitles=filename='" + subtitle_filter_path(subtitles)
+              + "':force_style='" + style + "'[vsub]")
         video_map = "[vsub]"
     else:
         video_map = "[v]"
@@ -589,12 +593,25 @@ def transcribe_clip(video, start, length, log, language="auto"):
     lang = None if language == "auto" else language
     audio_part = os.path.join(WORK, f"whisper_{int(start*1000)}_{int(length*1000)}.wav")
     run([FFMPEG, "-y", "-v", "error", "-ss", str(start), "-t", str(length), "-i", video, "-vn", "-ac", "1", "-ar", "16000", audio_part], check=True)
-    segments, _ = model.transcribe(audio_part, language=lang, vad_filter=True, beam_size=3)
+    segments, _ = model.transcribe(audio_part, language=lang, vad_filter=True, beam_size=3, word_timestamps=True)
     result = []
     for seg in segments:
         a, b = max(0.0, seg.start), min(length, seg.end)
         text = (seg.text or "").strip()
-        if b > a and text:
+        if b <= a or not text:
+            continue
+        # Используем временные метки каждого слова Whisper.
+        words = getattr(seg, "words", None) or []
+        added = False
+        for word in words:
+            word_text = (getattr(word, "word", "") or "").strip()
+            wa = max(0.0, float(getattr(word, "start", a) or a))
+            wb = min(length, float(getattr(word, "end", b) or b))
+            if word_text and wb > wa:
+                result.append((wa, wb, word_text))
+                added = True
+        # Запасной вариант для версий Whisper без word timestamps.
+        if not added:
             result.append((a, b, text))
         if CANCEL.is_set():
             raise RuntimeError("Создание роликов остановлено.")
