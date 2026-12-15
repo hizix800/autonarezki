@@ -1087,8 +1087,31 @@ class App(ctk.CTk):
         self.bg(lambda: render(video, moments, idxs, o, self._lg), self._render_finished)
 
     def _render_finished(self, paths):
-        self.log(f"Готово! Собрано роликов: {len(paths)}. Загружаю превью в галерею…")
+        # Копируем готовые клипы в папку библиотеки, чтобы они сразу появились
+        # в верхнем списке вкладки «Мои видео», а не только в галерее результатов.
+        library_dir = os.path.abspath(os.path.expanduser(self.v_asmr.get()))
+        copied = 0
+        try:
+            os.makedirs(library_dir, exist_ok=True)
+            for source in paths:
+                if not source or not os.path.isfile(source):
+                    continue
+                if os.path.commonpath([os.path.abspath(source), library_dir]) == library_dir:
+                    continue
+                name = os.path.basename(source)
+                target = os.path.join(library_dir, name)
+                stem, ext = os.path.splitext(name)
+                number = 2
+                while os.path.exists(target):
+                    target = os.path.join(library_dir, f"{stem} ({number}){ext}")
+                    number += 1
+                shutil.copy2(source, target)
+                copied += 1
+        except (OSError, ValueError) as e:
+            self.log(f"Не удалось добавить клипы в «Мои видео»: {e}")
+        self.log(f"Готово! Собрано роликов: {len(paths)}. В «Мои видео» добавлено: {copied}.")
         self.progress_info.configure(text=f"Готово · {len(paths)} клипов")
+        self._build_library()
         self.refresh_gallery()
 
     def refresh_gallery(self):
