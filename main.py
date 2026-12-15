@@ -97,7 +97,7 @@ class App(ctk.CTk):
         self.v_sub_lang = tk.StringVar(value="Авто")
         for v in (self.v_cap_all, self.v_size, self.v_pos, self.v_outline, self.v_font, self.v_camw, self.v_top):
             v.trace_add("write", lambda *a: self._changed())
-        self._settings_path = os.path.join(HOME, "kl ipak_settings.json")
+        self._settings_path = os.path.join(HOME, "klipak_settings.json")
         self._load_settings()
 
     def _setting_vars(self):
@@ -853,6 +853,7 @@ class App(ctk.CTk):
         self.play = None
 
     def _changed(self):
+        self._schedule_settings_save()
         self._stop_play()
         if self._pv_job:
             self.after_cancel(self._pv_job)
