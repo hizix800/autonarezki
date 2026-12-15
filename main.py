@@ -40,7 +40,7 @@ class App(ctk.CTk):
         self._pv_job = None
         self.keep = []
         self.tiles, self.lib_cache, self.anim_frames = {}, {}, {}
-        self.bg_sel = {"Шарик и кольца"}
+        self.bg_sel = set()
         self.busy_btns = []
         self.gallery_items = []
         self.gallery_vars = []
@@ -124,6 +124,9 @@ class App(ctk.CTk):
             self.captions = {int(k): str(v) for k, v in data.get("captions", {}).items()}
             self.cap_all = str(data.get("cap_all", self.cap_all))
             self.bg_sel = set(data.get("bg_sel", self.bg_sel))
+            # Старый дефолтный выбор был автоматическим, а не действием пользователя.
+            if self.bg_sel == {"Шарик и кольца"}:
+                self.bg_sel.clear()
             geometry = data.get("geometry")
             if isinstance(geometry, str) and "x" in geometry:
                 self.geometry(geometry)
@@ -489,7 +492,7 @@ class App(ctk.CTk):
         # Здесь только встроенные анимации. Пользовательские видео вынесены в отдельную вкладку.
         ctk.CTkLabel(p, text="Анимации для нижнего слоя",
                      font=self.FT, text_color=TXT).pack(anchor="w", pady=(4, 2))
-        ctk.CTkLabel(p, text="Выбери один или несколько вариантов. Свои ролики добавляются отдельно во вкладке «Мои видео».",
+        ctk.CTkLabel(p, text="Анимации изначально выключены. Нажми на карточку, чтобы добавить эффект в клип; нажми ещё раз, чтобы убрать. Если ничего не выбрано, нижняя часть будет чистой и тёмной.",
                      font=self.FS, text_color=MUTE, anchor="w", wraplength=760).pack(fill="x", pady=(0, 10))
         self.sec_anim = ctk.CTkFrame(p, fg_color="transparent")
         self.sec_anim.pack(fill="x")
@@ -655,7 +658,7 @@ class App(ctk.CTk):
         if files:
             threading.Thread(target=load_thumbnails, daemon=True).start()
         else:
-            self.bg_sel = {k for k in self.bg_sel if k in self.tiles} or {"Шарик и кольца"}
+            self.bg_sel = {k for k in self.bg_sel if k in self.tiles}
 
     def _library_loaded(self, request_id, result, status):
         if request_id != self._library_request or not self.winfo_exists():
@@ -672,14 +675,13 @@ class App(ctk.CTk):
             thumb = frame.resize((148, 100)) if frame else None
             self._tile(grid, "file:" + path, os.path.splitext(os.path.basename(path))[0][:40],
                        thumb, i // 4, i % 4)
-        self.bg_sel = {k for k in self.bg_sel if k in self.tiles} or {"Шарик и кольца"}
+        self.bg_sel = {k for k in self.bg_sel if k in self.tiles}
         self._refresh_tiles()
         self._changed()
 
     def _toggle_bg(self, key):
         if key in self.bg_sel:
-            if len(self.bg_sel) > 1:
-                self.bg_sel.discard(key)
+            self.bg_sel.discard(key)
         else:
             self.bg_sel.add(key)
         self._refresh_tiles()
@@ -888,7 +890,7 @@ class App(ctk.CTk):
         video = self.video
         selected_start = self.moments[self.cur_idx][0] if self.cur_idx is not None and self.moments else None
         text = core.clip_text(o, self.cur_idx if self.cur_idx is not None else -1)
-        choice = sorted(self.bg_sel)[0] if len(self.bg_sel) == 1 else __import__("random").choice(sorted(self.bg_sel))
+        choice = __import__("random").choice(sorted(self.bg_sel)) if self.bg_sel else None
         self.log("Собираю пробный ролик (5 секунд)...")
         def job():
             st = selected_start if selected_start is not None else min(60, max(0, duration(video) / 2))
