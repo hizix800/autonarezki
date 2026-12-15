@@ -101,8 +101,26 @@ class App(ctk.CTk):
         return f
 
     def btn(self, parent, text, cmd, accent=False, **kw):
-        b = ctk.CTkButton(parent, text=text, command=cmd, corner_radius=12, height=kw.pop("height", 42), font=self.FB if accent else self.F,
-                          fg_color=ACC2 if accent else CARD2, hover_color=HOT_H if accent else "#2E3B4D", text_color="white" if accent else TXT, **kw)
+        # Единый стиль кнопок: красная основная команда, голубые обычные действия.
+        # Нажатие даёт короткую визуальную отдачу; команда вызывается один раз.
+        height = kw.pop("height", 38)
+        radius = kw.pop("corner_radius", 9)
+        normal = ACC2 if accent else "#18364A"
+        hover = HOT_H if accent else "#245A78"
+        pressed = "#C92F50" if accent else "#117FB5"
+        def invoke():
+            try:
+                b.configure(fg_color=pressed)
+                self.after(110, lambda: b.configure(fg_color=normal) if b.winfo_exists() else None)
+            except Exception:
+                pass
+            if cmd:
+                cmd()
+        b = ctk.CTkButton(parent, text=text, command=invoke, corner_radius=radius,
+                          height=height, font=self.FB if accent else self.F,
+                          fg_color=normal, hover_color=hover, text_color="white",
+                          border_width=1, border_color=HOT_H if accent else "#286184",
+                          **kw)
         return b
 
     def row(self, parent, label, w=150):
@@ -148,8 +166,9 @@ class App(ctk.CTk):
         self.nav = {}
         for key, txt in (("search", "⌕   Поиск и нарезка"), ("design", "✦   Дизайн клипов"),
                          ("bg", "▧   Нижний слой"), ("general", "⚙   Настройки")):
-            b = ctk.CTkButton(side, text=txt, anchor="w", height=46, corner_radius=12,
-                              font=self.F, fg_color="transparent", hover_color=CARD2,
+            b = ctk.CTkButton(side, text=txt, anchor="w", height=42, corner_radius=9,
+                              font=self.F, fg_color="transparent", hover_color="#18364A",
+                              border_width=1, border_color="transparent",
                               text_color=TXT, command=lambda k=key: self.show(k))
             b.pack(fill="x", padx=10, pady=3)
             self.nav[key] = b
@@ -191,9 +210,9 @@ class App(ctk.CTk):
                                           text_color=MUTE, anchor="w")
         self.progress_info.pack(fill="x", padx=12, pady=(4, 0))
         self.b_stop = ctk.CTkButton(log_top, text="■ Стоп", width=86, height=28,
-                                    corner_radius=9, font=self.FS, fg_color=CARD2,
-                                    hover_color=HOT_H, text_color=TXT,
-                                    state="disabled", command=self.on_cancel)
+                                    corner_radius=8, font=self.FS, fg_color="#18364A",
+                                    hover_color=HOT_H, border_width=1, border_color=ACC2,
+                                    text_color=TXT, state="disabled", command=self.on_cancel)
         self.b_stop.pack(side="right")
         self.logbox = ctk.CTkTextbox(log_panel, height=70, fg_color="transparent",
                                      text_color=MUTE, font=self.FS)
@@ -253,7 +272,10 @@ class App(ctk.CTk):
         for k, (host, _) in self.pages.items():
             host.grid() if k == key else host.grid_remove()
         for k, b in self.nav.items():
-            b.configure(fg_color=ACC2 if k == key else "transparent", text_color="white" if k == key else MUTE)
+            b.configure(fg_color=ACC2 if k == key else "transparent",
+                         hover_color=HOT_H if k == key else "#18364A",
+                         border_color=HOT_H if k == key else "transparent",
+                         text_color="white" if k == key else MUTE)
 
     # ---------- страница: поиск
     def _page_search(self, p):
@@ -262,7 +284,7 @@ class App(ctk.CTk):
         self.url.pack(fill="x", padx=18, pady=(0, 8))
         self.url.bind("<KeyPress>", self._url_keyboard_layout)
         ctk.CTkCheckBox(c, text="AI-анализ речи (Whisper tiny) — точнее ищет яркие реплики",
-                        variable=self.v_ai, fg_color=ACC, hover_color=ACC_H,
+                        variable=self.v_ai, fg_color=ACC2, hover_color=HOT_H,
                         text_color=MUTE, font=self.FS).pack(anchor="w", padx=18, pady=(0, 10))
         f = ctk.CTkFrame(c, fg_color="transparent")
         f.pack(fill="x", padx=18, pady=(0, 14))
@@ -300,7 +322,7 @@ class App(ctk.CTk):
         self.n_clips.set("5")
         self.n_clips.pack(side="left", padx=(8, 18))
         ctk.CTkLabel(f, text="Длина, с", font=self.F, text_color=MUTE).pack(side="left")
-        self.sec = ctk.CTkSegmentedButton(f, values=["20", "30", "45", "60", "90"], selected_color=ACC2, selected_hover_color=HOT_H, unselected_color=CARD2, fg_color=CARD2)
+        self.sec = ctk.CTkSegmentedButton(f, values=["20", "30", "45", "60", "90"], selected_color=ACC2, selected_hover_color=HOT_H, unselected_color="#18364A", fg_color=CARD2)
         self.sec.set("45")
         self.sec.pack(side="left", padx=8)
         ctk.CTkCheckBox(c3, text="Учитывать движение в кадре (медленнее)", variable=self.v_motion, fg_color=ACC, hover_color=ACC_H, font=self.F).pack(anchor="w", padx=18, pady=4)
