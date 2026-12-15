@@ -63,6 +63,7 @@ class App(ctk.CTk):
         self.show("search")
         self.after(150, self.update_preview)
         self.after(350, self._build_gallery)
+        self.after(450, self._build_library)
         self.after(100, self._pump)
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         threading.Thread(target=core.kill_orphans, daemon=True).start()
