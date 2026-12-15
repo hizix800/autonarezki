@@ -22,7 +22,7 @@ class App(ctk.CTk):
     def __init__(self):
         ctk.set_appearance_mode("dark")
         super().__init__(fg_color=BG)
-        self.title("AutoNarezki — умный видеоклиппер")
+        self.title("Klipak — Video Editor")
         self.geometry("1500x940")
         self.minsize(1220, 780)
         self.q = queue.Queue()
