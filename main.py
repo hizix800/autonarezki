@@ -48,6 +48,8 @@ class App(ctk.CTk):
         self.gallery_sort = tk.StringVar(value="Лучшие сверху")
         self._task_running = False
         self._frame_request = 0
+        self._library_request = 0
+        self._gallery_building = False
         self.F = ctk.CTkFont(family="Segoe UI", size=14)
         self.FB = ctk.CTkFont(family="Segoe UI", size=15, weight="bold")
         self.FT = ctk.CTkFont(family="Segoe UI", size=25, weight="bold")
@@ -735,7 +737,7 @@ class App(ctk.CTk):
         self._stop_play()
         if self._pv_job:
             self.after_cancel(self._pv_job)
-        self._pv_job = self.after(70, self.update_preview)
+        self._pv_job = self.after(180, self.update_preview)
 
     def update_preview(self):
         self._pv_job = None
@@ -919,6 +921,12 @@ class App(ctk.CTk):
                     continue
                 if k == "progress":
                     self._show_progress(v)
+                    continue
+                if k == "callback":
+                    try:
+                        v()
+                    except Exception as e:
+                        self.log("Ошибка обновления интерфейса: " + str(e))
                     continue
                 self.bar.stop()
                 self.bar.set(0)
