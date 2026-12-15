@@ -489,7 +489,7 @@ def build_cmd(video, st, ln, out, bottom, o, cap=None, bottom_ss=0, subtitles=No
     else:
         g += "[v0]null[v]"
     if subtitles:
-        g += ";[v]subtitles='" + subtitle_filter_path(subtitles) + "'[vsub]"
+        g += ";[v]subtitles=filename='" + subtitle_filter_path(subtitles) + "'[vsub]"
         video_map = "[vsub]"
     else:
         video_map = "[v]"
@@ -618,8 +618,14 @@ def write_srt(segments, path):
 
 
 def subtitle_filter_path(path):
-    # FFmpeg filter syntax needs escaping for drive letters, backslashes and quotes.
-    return os.path.abspath(path).replace("\\", "/").replace(":", r"\\:").replace("'", r"\\'")
+    # Escape a filename for FFmpeg's filter-option parser (not the shell).
+    # Use one backslash for special characters; quote the filename explicitly
+    # as filename=... in the subtitles filter below.
+    value = os.path.abspath(path).replace("\\", "/")
+    value = value.replace("\\", r"\\\\")
+    for char in (":", "'", ",", "[", "]", ";"):
+        value = value.replace(char, "\\" + char)
+    return value
 
 
 def render(video, moments, idxs, o, log):
