@@ -10,10 +10,11 @@ from core import (probe, parse_t, HOME, MY, POSITIONS, OUTLINES, FONTS, hms, dur
                   make_preview, compose_preview, download_library, library)
 import anims
 
-# Обновлённая палитра: глубокий графит, фиолетовый акцент и холодный текст.
-BG, SIDE, CARD, CARD2 = "#090B12", "#0F1320", "#151B2B", "#202A40"
-ACC, ACC_H, TXT, MUTE = "#8B5CF6", "#A78BFA", "#F4F6FF", "#929DB5"
-ACC2, BORDER, SUCCESS = "#22D3EE", "#29344D", "#34D399"
+# Палитра Klipak: графитовый интерфейс, голубые элементы управления и красные действия.
+BG, SIDE, CARD, CARD2 = "#0B0D12", "#11141B", "#171B24", "#222936"
+ACC, ACC_H, TXT, MUTE = "#36BDF5", "#168FD0", "#F4F7FB", "#9AA8B8"
+ACC2, BORDER, SUCCESS = "#FF4D6D", "#2B3543", "#48D6A0"
+HOT_H = "#E6385B"
 CAP_MODES = {"Своя для каждого клипа": "per", "Одна для всех": "all", "Нет": "none"}
 STREAM_MODES = {"Целиком": "fit", "На всю часть": "fill"}
 
@@ -101,7 +102,7 @@ class App(ctk.CTk):
 
     def btn(self, parent, text, cmd, accent=False, **kw):
         b = ctk.CTkButton(parent, text=text, command=cmd, corner_radius=12, height=kw.pop("height", 42), font=self.FB if accent else self.F,
-                          fg_color=ACC if accent else CARD2, hover_color=ACC_H if accent else "#2e3348", text_color="white" if accent else TXT, **kw)
+                          fg_color=ACC2 if accent else CARD2, hover_color=HOT_H if accent else "#2E3B4D", text_color="white" if accent else TXT, **kw)
         return b
 
     def row(self, parent, label, w=150):
@@ -128,9 +129,9 @@ class App(ctk.CTk):
                               border_width=0, border_color=BORDER)
         header.grid(row=0, column=0, columnspan=3, sticky="ew")
         header.grid_propagate(False)
-        ctk.CTkLabel(header, text="✂  AutoNarezki", font=ctk.CTkFont(family="Segoe UI", size=21, weight="bold"),
+        ctk.CTkLabel(header, text="✂  Klipak", font=ctk.CTkFont(family="Segoe UI", size=21, weight="bold"),
                      text_color=TXT).pack(side="left", padx=(20, 22), pady=12)
-        ctk.CTkLabel(header, text="●  SMART CLIP STUDIO", font=self.FS,
+        ctk.CTkLabel(header, text="●  VIDEO CLIP STUDIO", font=self.FS,
                      text_color=ACC2).pack(side="left", padx=(0, 18))
         ctk.CTkLabel(header, text="Twitch  /  Kick  /  YouTube  /  VK",
                      font=self.FS, text_color=MUTE).pack(side="left")
@@ -191,7 +192,7 @@ class App(ctk.CTk):
         self.progress_info.pack(fill="x", padx=12, pady=(4, 0))
         self.b_stop = ctk.CTkButton(log_top, text="■ Стоп", width=86, height=28,
                                     corner_radius=9, font=self.FS, fg_color=CARD2,
-                                    hover_color="#39303a", text_color=TXT,
+                                    hover_color=HOT_H, text_color=TXT,
                                     state="disabled", command=self.on_cancel)
         self.b_stop.pack(side="right")
         self.logbox = ctk.CTkTextbox(log_panel, height=70, fg_color="transparent",
@@ -252,7 +253,7 @@ class App(ctk.CTk):
         for k, (host, _) in self.pages.items():
             host.grid() if k == key else host.grid_remove()
         for k, b in self.nav.items():
-            b.configure(fg_color=ACC if k == key else "transparent", text_color="white" if k == key else MUTE)
+            b.configure(fg_color=ACC2 if k == key else "transparent", text_color="white" if k == key else MUTE)
 
     # ---------- страница: поиск
     def _page_search(self, p):
@@ -299,7 +300,7 @@ class App(ctk.CTk):
         self.n_clips.set("5")
         self.n_clips.pack(side="left", padx=(8, 18))
         ctk.CTkLabel(f, text="Длина, с", font=self.F, text_color=MUTE).pack(side="left")
-        self.sec = ctk.CTkSegmentedButton(f, values=["20", "30", "45", "60", "90"], selected_color=ACC, selected_hover_color=ACC_H, unselected_color=CARD2, fg_color=CARD2)
+        self.sec = ctk.CTkSegmentedButton(f, values=["20", "30", "45", "60", "90"], selected_color=ACC2, selected_hover_color=HOT_H, unselected_color=CARD2, fg_color=CARD2)
         self.sec.set("45")
         self.sec.pack(side="left", padx=8)
         ctk.CTkCheckBox(c3, text="Учитывать движение в кадре (медленнее)", variable=self.v_motion, fg_color=ACC, hover_color=ACC_H, font=self.F).pack(anchor="w", padx=18, pady=4)
@@ -858,7 +859,7 @@ class App(ctk.CTk):
     def _select(self, i):
         self.cur_idx = i
         for k, c in enumerate(self.m_cards):
-            c.configure(border_color=ACC if k == i else CARD2)
+            c.configure(border_color=ACC2 if k == i else CARD2)
         self.stream_img = self.m_frames[i]
         self._changed()
 
@@ -966,7 +967,7 @@ class App(ctk.CTk):
         for i, item in enumerate(items):
             path = item["path"]
             card = ctk.CTkFrame(self.gallery_grid, fg_color=CARD2, corner_radius=12,
-                                border_width=1, border_color="#303342")
+                                border_width=1, border_color=BORDER)
             card.grid(row=i // 4, column=i % 4, sticky="nsew", padx=5, pady=6)
             card.grid_columnconfigure(0, weight=1)
             if item.get("frame") is not None:
