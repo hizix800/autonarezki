@@ -578,71 +578,135 @@ class App(ctk.CTk):
 
     # ---------- страница: общее
     def _page_general(self, p):
-        # Центр управления настройками: единая страница с раскрывающимися разделами.
+        # Все разделы настроек раскрыты на одной прокручиваемой странице.
         ctk.CTkLabel(p, text="Все настройки", font=self.FT, text_color=TXT).pack(anchor="w", padx=4, pady=(4, 2))
-        ctk.CTkLabel(p, text="Выбери нужный раздел. Настройки сохраняют связь с основными экранами приложения.",
+        ctk.CTkLabel(p, text="Настраивай всё здесь: разделы идут друг за другом, ничего дополнительно не открывается.",
                      font=self.FS, text_color=MUTE).pack(anchor="w", padx=4, pady=(0, 12))
 
-        self.settings_sections = {}
+        c = self.card(p, "Пресеты")
+        ctk.CTkLabel(c, text="Быстрые наборы параметров. После выбора настройки можно изменить вручную.",
+                     font=self.FS, text_color=MUTE).pack(anchor="w", padx=18, pady=(0, 8))
+        f = ctk.CTkFrame(c, fg_color="transparent")
+        f.pack(fill="x", padx=14, pady=(0, 12))
+        def preset(name):
+            presets = {
+                "Стример": ("Снизу справа (стрима)", 380, 0.5, "Целиком", 88, 10, "Красный"),
+                "Крупная вебка": ("Снизу справа (стрима)", 520, 0.5, "Целиком", 96, 12, "Белый"),
+                "Чистый клип": ("Нет", 300, 0.5, "На всю часть", 76, 8, "Белый"),
+            }
+            cam, width, top, mode, size, pos, outline = presets[name]
+            if cam in POSITIONS: self.v_cam.set(cam)
+            self.v_camw.set(width); self.v_top.set(top); self.v_stream.set(mode)
+            self.v_size.set(size); self.v_pos.set(pos); self.v_outline.set(outline)
+            self.log("Применён пресет: " + name)
+            self._changed()
+        for name in ("Стример", "Крупная вебка", "Чистый клип"):
+            self.btn(f, name, lambda n=name: preset(n), height=36).pack(side="left", padx=4)
 
-        def section(key, title, subtitle, target, icon):
-            card = ctk.CTkFrame(p, fg_color=CARD, corner_radius=14,
-                                border_width=1, border_color=BORDER)
-            card.pack(fill="x", pady=5)
-            head = ctk.CTkFrame(card, fg_color="transparent")
-            head.pack(fill="x", padx=14, pady=10)
-            ctk.CTkLabel(head, text=icon, font=self.FB, text_color=ACC2,
-                         width=28).pack(side="left")
-            labels = ctk.CTkFrame(head, fg_color="transparent")
-            labels.pack(side="left", fill="x", expand=True)
-            ctk.CTkLabel(labels, text=title, font=self.FB, text_color=TXT,
-                         anchor="w").pack(anchor="w")
-            ctk.CTkLabel(labels, text=subtitle, font=self.FS, text_color=MUTE,
-                         anchor="w").pack(anchor="w", pady=(2, 0))
-            ctk.CTkLabel(head, text="›", font=self.FB, text_color=MUTE).pack(side="right")
-            self.btn(card, "Открыть раздел", lambda k=target: self.show(k),
-                     height=32, width=150).pack(anchor="e", padx=14, pady=(0, 10))
-            self.settings_sections[key] = card
+        c = self.card(p, "Кадр и формат")
+        ctk.CTkLabel(c, text="Разрешение исходного скачивания и компоновка вертикального клипа.",
+                     font=self.FS, text_color=MUTE).pack(anchor="w", padx=18, pady=(0, 6))
+        f = self.row(c, "Разрешение")
+        ctk.CTkOptionMenu(f, values=["480", "720", "1080"], width=120, height=36,
+                          fg_color=CARD2, button_color=CARD2,
+                          command=lambda v: self.height.set(v)).set(self.height.get())
+        # Отдельный контрол связан с основным меню разрешения.
+        self.general_height = ctk.CTkOptionMenu(f, values=["480", "720", "1080"], width=120, height=36,
+            fg_color=CARD2, button_color=CARD2, command=lambda v: self.height.set(v))
+        self.general_height.set(self.height.get()); self.general_height.pack(side="left")
+        f = self.row(c, "Показ стрима")
+        ctk.CTkSegmentedButton(f, values=list(STREAM_MODES), variable=self.v_stream,
+            selected_color=ACC, selected_hover_color=ACC_H, unselected_color=CARD2,
+            fg_color=CARD2, command=lambda _v: self._changed()).pack(side="left")
+        self.slider(c, "Положение стрима", self.v_top, 0.35, 0.7)
 
-        section("presets", "Пресеты", "Быстрый переход к настройкам оформления и раскладки.", "design", "▤")
-        section("frame", "Кадр", "Формат, расположение и параметры кадрирования.", "design", "▣")
-        section("webcam", "Вебка", "Положение, размер и компоновка веб-камеры.", "design", "▧")
-        section("text", "Текст", "Надписи на клипах, размер, положение и шрифт.", "design", "A")
-        section("subs", "Субтитры", "Автоматические субтитры и язык распознавания.", "search", "CC")
-        section("media", "Мои видео", "Добавление и управление собственными видео для нижнего слоя.", "library", "▧")
-        section("effects", "Эффекты и уникализация", "Настройки оформления и дополнительные визуальные элементы.", "design", "✦")
-        section("folders", "Папки и сеть", "Пути сохранения файлов и необязательный прокси.", "general", "⚙")
+        c = self.card(p, "Вебка")
+        f = self.row(c, "Расположение")
+        ctk.CTkOptionMenu(f, values=list(POSITIONS), variable=self.v_cam, width=260,
+            fg_color=CARD2, button_color=CARD2, command=lambda _v: self._changed()).pack(side="left")
+        self.slider(c, "Ширина вебки", self.v_camw, 200, 600)
 
-        # Дополнительные параметры приложения, которые не относятся к визуальным разделам.
-        self.details_host = ctk.CTkFrame(p, fg_color="transparent")
-        self.details_host.pack(fill="x", pady=(8, 0))
-        c = self.card(self.details_host, "Папки")
-        for label, var in (("Папка с моими видео для низа", self.v_asmr), ("Папка для готовых роликов", self.v_out)):
-            f = ctk.CTkFrame(c, fg_color="transparent")
-            f.pack(fill="x", padx=18, pady=4)
+        c = self.card(p, "Текст и оформление")
+        f = ctk.CTkFrame(c, fg_color="transparent"); f.pack(fill="x", padx=18, pady=(0, 8))
+        ctk.CTkLabel(f, text="Режим надписи", font=self.F, text_color=MUTE).pack(side="left", padx=(0, 12))
+        ctk.CTkSegmentedButton(f, values=list(CAP_MODES), variable=self.v_cap_mode,
+            selected_color=ACC, selected_hover_color=ACC_H, unselected_color=CARD2,
+            fg_color=CARD2, command=lambda _v: self._mode_changed()).pack(side="left")
+        ctk.CTkEntry(c, textvariable=self.v_cap_all, placeholder_text="Общая надпись для всех клипов",
+            height=38, fg_color=CARD2, border_width=0).pack(fill="x", padx=18, pady=(0, 8))
+        self.slider(c, "Размер текста", self.v_size, 40, 140)
+        self.slider(c, "Положение текста", self.v_pos, 0, 100)
+        f = self.row(c, "Обводка")
+        ctk.CTkOptionMenu(f, values=list(OUTLINES), variable=self.v_outline, width=160,
+            fg_color=CARD2, button_color=CARD2).pack(side="left")
+        f = self.row(c, "Шрифт")
+        ctk.CTkOptionMenu(f, values=list(FONTS), variable=self.v_font, width=180,
+            fg_color=CARD2, button_color=CARD2).pack(side="left")
+
+        c = self.card(p, "Субтитры")
+        ctk.CTkCheckBox(c, text="Автоматически распознавать и добавлять субтитры",
+            variable=self.v_auto_subs, fg_color=ACC, hover_color=ACC_H,
+            font=self.F).pack(anchor="w", padx=18, pady=(0, 8))
+        f = self.row(c, "Язык распознавания")
+        ctk.CTkOptionMenu(f, values=["Авто", "Русский", "English"], variable=self.v_sub_lang,
+            width=150, fg_color=CARD2, button_color=CARD2).pack(side="left")
+        ctk.CTkLabel(c, text="Для распознавания речи используется выбранный язык или автоматическое определение.",
+            font=self.FS, text_color=MUTE).pack(anchor="w", padx=18, pady=(0, 12))
+
+        c = self.card(p, "Мои видео для нижнего слоя")
+        ctk.CTkLabel(c, text="Добавляй собственные видео с компьютера или по ссылке. Выбранные ролики появятся в библиотеке ниже.",
+            font=self.FS, text_color=MUTE, wraplength=720).pack(anchor="w", padx=18, pady=(0, 8))
+        f = ctk.CTkFrame(c, fg_color="transparent"); f.pack(fill="x", padx=18, pady=(0, 8))
+        self.general_lib_url = ctk.CTkEntry(f, placeholder_text="Ссылка на видео", height=38,
+            fg_color=CARD2, border_width=0)
+        self.general_lib_url.pack(side="left", fill="x", expand=True)
+        def add_general_url():
+            self.lib_url.delete(0, "end"); self.lib_url.insert(0, self.general_lib_url.get().strip())
+            self.on_lib()
+        self.btn(f, "＋ Скачать в библиотеку", add_general_url, accent=True, height=38).pack(side="left", padx=(8, 0))
+        f = ctk.CTkFrame(c, fg_color="transparent"); f.pack(fill="x", padx=18, pady=(0, 8))
+        self.btn(f, "＋ Добавить файл с компьютера", self.on_add_library_file, height=34).pack(side="left")
+        self.btn(f, "📂 Открыть папку библиотеки", self._open_library_folder, height=34).pack(side="left", padx=8)
+        self.settings_media_list = ctk.CTkLabel(c, text="Список обновится после добавления видео.",
+            font=self.FS, text_color=MUTE, anchor="w", justify="left")
+        self.settings_media_list.pack(fill="x", padx=18, pady=(0, 10))
+        self.btn(c, "↻ Обновить список видео", self._refresh_settings_media, height=32).pack(anchor="e", padx=18, pady=(0, 12))
+
+        c = self.card(p, "Эффекты и обработка")
+        ctk.CTkCheckBox(c, text="Учитывать движение в кадре при поиске моментов (медленнее)",
+            variable=self.v_motion, fg_color=ACC, hover_color=ACC_H,
+            font=self.F).pack(anchor="w", padx=18, pady=(0, 8))
+        ctk.CTkCheckBox(c, text="AI-анализ речи для поиска ярких моментов",
+            variable=self.v_ai, fg_color=ACC, hover_color=ACC_H,
+            font=self.F).pack(anchor="w", padx=18, pady=(0, 8))
+        ctk.CTkLabel(c, text="Эти параметры влияют на поиск моментов. Они не меняют исходный файл.",
+            font=self.FS, text_color=MUTE).pack(anchor="w", padx=18, pady=(0, 12))
+
+        c = self.card(p, "Папки и сеть")
+        for label, var in (("Папка с видео для нижнего слоя", self.v_asmr), ("Папка готовых роликов", self.v_out)):
+            f = ctk.CTkFrame(c, fg_color="transparent"); f.pack(fill="x", padx=18, pady=4)
             ctk.CTkLabel(f, text=label, width=210, anchor="w", font=self.F, text_color=MUTE).pack(side="left")
-            ctk.CTkEntry(f, textvariable=var, height=38, corner_radius=10, fg_color=CARD2, border_width=0).pack(side="left", fill="x", expand=True)
+            ctk.CTkEntry(f, textvariable=var, height=38, corner_radius=10, fg_color=CARD2,
+                border_width=0).pack(side="left", fill="x", expand=True)
             self.btn(f, "Выбрать…", lambda v=var: self._pick(v), height=38).pack(side="left", padx=(8, 0))
-        c = self.card(self.details_host, "Сеть")
-        ctk.CTkLabel(c, text="Нужно, только если YouTube не открывается без VPN. Пример: socks5://127.0.0.1:1080.",
-                     font=self.FS, text_color=MUTE, wraplength=640, justify="left").pack(anchor="w", padx=18)
+        ctk.CTkLabel(c, text="Прокси нужен только если сайт не открывается напрямую. Пример: socks5://127.0.0.1:1080.",
+            font=self.FS, text_color=MUTE, wraplength=700).pack(anchor="w", padx=18, pady=(8, 4))
         self.v_proxy = tk.StringVar()
         self.v_proxy.trace_add("write", lambda *a: setattr(core, "PROXY", self.v_proxy.get()))
-        ctk.CTkEntry(c, textvariable=self.v_proxy, placeholder_text="Прокси (необязательно)", height=38,
-                     corner_radius=10, fg_color=CARD2, border_width=0).pack(fill="x", padx=18, pady=(6, 14))
-        c = self.card(self.details_host, "О программе")
-        ctk.CTkLabel(c, text="Klipak — программа для нарезки видео и стримов. Все файлы остаются на твоём компьютере.",
-                     font=self.F, text_color=MUTE, justify="left").pack(anchor="w", padx=18, pady=(0, 14))
+        ctk.CTkEntry(c, textvariable=self.v_proxy, placeholder_text="Прокси (необязательно)",
+            height=38, fg_color=CARD2, border_width=0).pack(fill="x", padx=18, pady=(0, 12))
 
-    def show(self, key):
-        for k, (host, _) in self.pages.items():
-            host.grid() if k == key else host.grid_remove()
-        for k, b in self.nav.items():
-            active = (k == key) or (key == "general" and k == "general")
-            b.configure(fg_color=ACC2 if active else "transparent",
-                         hover_color=HOT_H if active else "#18364A",
-                         border_color=HOT_H if active else SIDE,
-                         text_color="white" if active else MUTE)
+        c = self.card(p, "О программе")
+        ctk.CTkLabel(c, text="Klipak — программа для нарезки видео и стримов. Настройки применяются к текущей сборке клипа.",
+            font=self.F, text_color=MUTE, justify="left", wraplength=700).pack(anchor="w", padx=18, pady=(0, 14))
+
+    def _refresh_settings_media(self):
+        try:
+            files = library(self.v_asmr.get())
+            names = [os.path.basename(x) for x in files]
+            self.settings_media_list.configure(text="\n".join(names) if names else "В библиотеке пока нет видео.")
+        except Exception as e:
+            self.settings_media_list.configure(text=f"Не удалось прочитать библиотеку: {e}")
 
     # ---------- предпросмотр
     def design_opts(self):
