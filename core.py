@@ -490,7 +490,8 @@ def build_cmd(video, st, ln, out, bottom, o, cap=None, bottom_ss=0, subtitles=No
     else:
         g += "[base]null[v0];"
     if cap:
-        g += f"[v0][2:v]overlay=(W-w)/2:{cap[1]}[v]"
+        cap_input = 1 if full_screen else 2
+        g += f"[v0][{cap_input}:v]overlay=(W-w)/2:{cap[1]}[v]"
     else:
         g += "[v0]null[v]"
     if subtitles:
