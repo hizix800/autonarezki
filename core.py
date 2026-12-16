@@ -518,18 +518,21 @@ def build_cmd(video, st, ln, out, bottom, o, cap=None, bottom_ss=0, subtitles=No
                 ["-f", "lavfi", "-i", f"color=c=0x15171c:s={CW}x{bot_h}:r=30"])
     if cap:
         cmd += ["-loop", "1", "-i", cap[0]]
-    audio_map = "0:a?"
+    # Цензуру аудио применяем отдельным output-фильтром -af, не смешивая
+    # аудиограф с видеографом. Так сохраняется необязательная аудиодорожка 0:a?
+    audio_filter = None
     if mute_intervals:
         expr = "+".join(f"between(t,{max(0.0,float(a)-0.10):.3f},{min(float(ln),float(b)+0.12):.3f})"
                         for a, b in mute_intervals if float(b) > float(a))
         if expr:
-            g += f";[0:a]volume=0:enable='{expr}'[censored_audio]"
-            audio_map = "[censored_audio]"
+            audio_filter = f"volume=0:enable='{expr}'"
     cmd += ["-filter_complex_threads", "2", "-filter_complex", g, "-map", video_map,
-            "-map", audio_map, "-t", str(ln), "-r", "30", "-c:v", "libx264",
+            "-map", "0:a?", "-t", str(ln), "-r", "30", "-c:v", "libx264",
             "-preset", "veryfast", "-crf", "23", "-threads", "2",
-            "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
-            "-movflags", "+faststart", out]
+            "-pix_fmt", "yuv420p"]
+    if audio_filter:
+        cmd += ["-af", audio_filter]
+    cmd += ["-c:a", "aac", "-b:a", "128k", "-movflags", "+faststart", out]
     return cmd
 
 
