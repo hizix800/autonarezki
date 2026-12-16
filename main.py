@@ -39,6 +39,8 @@ class App(ctk.CTk):
         self._placeholder_img = None
         self.heat = None
         self.rect = (0.75, 0.72, 0.25, 0.28)
+        self.ad_rect = (0.0, 0.0, 0.0, 0.0)
+        self._ad_selecting = False
         self.img = None
         self.pv_w, self.pv_h = 282, 500
         self.play = None
@@ -100,6 +102,8 @@ class App(ctk.CTk):
         self.v_out = tk.StringVar(value=os.path.join(HOME, "clips"))
         self.v_motion = tk.BooleanVar(value=False)
         self.v_auto_subs = tk.BooleanVar(value=False)
+        self.v_censor_profanity = tk.BooleanVar(value=False)
+        self.v_blur_ads = tk.BooleanVar(value=False)
         self.v_sub_lang = tk.StringVar(value="Авто")
         for v in (self.v_cap_all, self.v_size, self.v_pos, self.v_outline, self.v_font, self.v_camw, self.v_top):
             v.trace_add("write", lambda *a: self._changed())
@@ -114,6 +118,7 @@ class App(ctk.CTk):
             "v_top": self.v_top, "v_stream": self.v_stream, "v_layout": self.v_layout, "v_asmr": self.v_asmr,
             "v_out": self.v_out, "v_motion": self.v_motion,
             "v_auto_subs": self.v_auto_subs, "v_sub_lang": self.v_sub_lang,
+            "v_censor_profanity": self.v_censor_profanity, "v_blur_ads": self.v_blur_ads,
         }
 
     def _load_settings(self):
@@ -127,6 +132,7 @@ class App(ctk.CTk):
                     except (tk.TclError, TypeError, ValueError):
                         pass
             self.rect = tuple(data.get("rect", self.rect))
+            self.ad_rect = tuple(data.get("ad_rect", self.ad_rect))
             self.captions = {int(k): str(v) for k, v in data.get("captions", {}).items()}
             self.cap_all = str(data.get("cap_all", self.cap_all))
             self.bg_sel = set(data.get("bg_sel", self.bg_sel))
@@ -162,6 +168,7 @@ class App(ctk.CTk):
                 "version": 1,
                 "variables": {name: var.get() for name, var in self._setting_vars().items()},
                 "rect": list(self.rect),
+                "ad_rect": list(self.ad_rect),
                 "captions": {str(k): v for k, v in self.captions.items()},
                 "cap_all": self.cap_all,
                 "bg_sel": sorted(self.bg_sel),
@@ -414,6 +421,11 @@ class App(ctk.CTk):
         self.t_frame.insert(0, "60")
         self.t_frame.pack(side="left", padx=8)
         self.btn(f, "Обновить кадр", self.show_frame, height=34).pack(side="left")
+        self.b_ad_select = self.btn(f, "Выделить рекламу на кадре", self.start_ad_selection, height=34)
+        self.b_ad_select.pack(side="left", padx=8)
+        ctk.CTkLabel(c2, text="Выдели рекламный блок прямоугольником на кадре. Он будет размыт в готовых клипах.", font=self.FS, text_color=MUTE, wraplength=680).pack(anchor="w", padx=18, pady=(0, 8))
+        self.switch_row(c2, "Размывать выбранную область рекламы", self.v_blur_ads, self._changed)
+        self.switch_row(c2, "Заглушать мат в речи", self.v_censor_profanity, self._changed)
 
         c3 = self.card(p, "3. Лучшие моменты")
         f = ctk.CTkFrame(c3, fg_color="transparent")
@@ -800,6 +812,9 @@ class App(ctk.CTk):
             width=150, fg_color=CARD2, button_color=CARD2).pack(side="left")
         ctk.CTkLabel(c, text="Для распознавания речи используется выбранный язык или автоматическое определение.",
             font=self.FS, text_color=MUTE).pack(anchor="w", padx=18, pady=(0, 12))
+        self.switch_row(c, "Автоматически заглушать нецензурные слова", self.v_censor_profanity, self._changed)
+        self.switch_row(c, "Размывать выбранную область рекламы", self.v_blur_ads, self._changed)
+        ctk.CTkLabel(c, text="Мат определяется распознаванием речи Whisper. Для рекламы сначала выдели её область на кадре во вкладке «Поиск и нарезка».", font=self.FS, text_color=MUTE, wraplength=700).pack(anchor="w", padx=18, pady=(4, 12))
 
         c = self.card(p, "Мои видео для нижнего слоя")
         ctk.CTkLabel(c, text="Добавляй собственные видео с компьютера или по ссылке. Выбранные ролики появятся в библиотеке ниже.",
@@ -958,6 +973,14 @@ class App(ctk.CTk):
         self.after(125, lambda: self._tick(i + 1, seq))
 
     # ---------- кадр стрима и рамка вебки
+    def start_ad_selection(self):
+        if not self.img:
+            messagebox.showinfo("Область рекламы", "Сначала загрузи видео и обнови кадр.")
+            return
+        self._ad_selecting = True
+        self.b_ad_select.configure(text="Теперь выдели рекламу мышью")
+        self.log("Протяни мышью прямоугольник вокруг рекламного блока на кадре.")
+
     def _cs(self, e):
         self.p0 = (e.x, e.y)
 
@@ -969,7 +992,13 @@ class App(ctk.CTk):
         x1, y1 = max(0, min(e.x, w)), max(0, min(e.y, h))
         l, t, r, b = min(x0, x1), min(y0, y1), max(x0, x1), max(y0, y1)
         if r - l > 5 and b - t > 5:
-            self.rect = (l / w, t / h, (r - l) / w, (b - t) / h)
+            if self._ad_selecting:
+                self.ad_rect = (l / w, t / h, (r - l) / w, (b - t) / h)
+                self._ad_selecting = False
+                self.b_ad_select.configure(text="Выделить рекламу на кадре")
+                self.log("Область рекламы сохранена.")
+            else:
+                self.rect = (l / w, t / h, (r - l) / w, (b - t) / h)
             self._draw_rect()
             self._changed()
 
@@ -978,6 +1007,9 @@ class App(ctk.CTk):
         w, h = self.disp
         x, y, cw, ch = self.rect
         self.canvas.create_rectangle(x * w, y * h, (x + cw) * w, (y + ch) * h, outline=ACC, width=3, tags="cam")
+        ax, ay, aw, ah = self.ad_rect
+        if aw > 0 and ah > 0:
+            self.canvas.create_rectangle(ax * w, ay * h, (ax + aw) * w, (ay + ah) * h, outline="#FFB020", width=3, dash=(5, 3), tags="ad")
 
     def _set_frame(self, im):
         self.stream_img = im
@@ -1296,7 +1328,9 @@ class App(ctk.CTk):
         o.update({"asmr_dir": self.v_asmr.get(), "out_dir": self.v_out.get(), "cap_mode": CAP_MODES[self.v_cap_mode.get()],
                   "cap_all": self.v_cap_all.get(), "captions": dict(self.captions), "bg_sel": sorted(self.bg_sel),
                   "auto_subtitles": self.v_auto_subs.get(),
-                  "subtitle_language": {"Авто": "auto", "Русский": "ru", "English": "en"}.get(self.v_sub_lang.get(), "auto")})
+                  "subtitle_language": {"Авто": "auto", "Русский": "ru", "English": "en"}.get(self.v_sub_lang.get(), "auto"),
+                  "censor_profanity": self.v_censor_profanity.get(),
+                  "blur_ads": self.v_blur_ads.get(), "ad_blur_rect": tuple(self.ad_rect)})
         return o
 
     def on_render(self):
