@@ -90,6 +90,7 @@ class App(ctk.CTk):
         self.v_camw = tk.DoubleVar(value=380)
         self.v_top = tk.DoubleVar(value=0.5)
         self.v_stream = tk.StringVar(value="Целиком")
+        self.v_layout = tk.StringVar(value="Один клип на весь экран")
         self.v_asmr = tk.StringVar(value=os.path.join(HOME, "asmr"))
         self.v_out = tk.StringVar(value=os.path.join(HOME, "clips"))
         self.v_motion = tk.BooleanVar(value=False)
@@ -105,7 +106,7 @@ class App(ctk.CTk):
             "v_cap_mode": self.v_cap_mode, "v_cap_all": self.v_cap_all,
             "v_size": self.v_size, "v_pos": self.v_pos, "v_outline": self.v_outline,
             "v_font": self.v_font, "v_cam": self.v_cam, "v_camw": self.v_camw,
-            "v_top": self.v_top, "v_stream": self.v_stream, "v_asmr": self.v_asmr,
+            "v_top": self.v_top, "v_stream": self.v_stream, "v_layout": self.v_layout, "v_asmr": self.v_asmr,
             "v_out": self.v_out, "v_motion": self.v_motion,
             "v_auto_subs": self.v_auto_subs, "v_sub_lang": self.v_sub_lang,
         }
@@ -734,6 +735,11 @@ class App(ctk.CTk):
         self.general_height = ctk.CTkOptionMenu(f, values=["480", "720", "1080"], width=120, height=36,
             fg_color=CARD2, button_color=CARD2, command=lambda v: self.height.set(v))
         self.general_height.set(self.height.get()); self.general_height.pack(side="left")
+        f = self.row(c, "Компоновка видео")
+        ctk.CTkSegmentedButton(f, values=["Один клип на весь экран", "Два видео сверху и снизу"],
+            variable=self.v_layout, selected_color=ACC, selected_hover_color=ACC_H,
+            unselected_color=CARD2, fg_color=CARD2,
+            command=lambda _v: self._changed()).pack(side="left")
         f = self.row(c, "Показ стрима")
         ctk.CTkSegmentedButton(f, values=list(STREAM_MODES), variable=self.v_stream,
             selected_color=ACC, selected_hover_color=ACC_H, unselected_color=CARD2,
@@ -832,7 +838,9 @@ class App(ctk.CTk):
 
     # ---------- предпросмотр
     def design_opts(self):
-        return {"top_ratio": float(self.v_top.get()), "mode": STREAM_MODES[self.v_stream.get()], "cam_pos": POSITIONS[self.v_cam.get()],
+        return {"top_ratio": float(self.v_top.get()), "mode": STREAM_MODES[self.v_stream.get()],
+                "full_screen": self.v_layout.get() == "Один клип на весь экран",
+                "cam_pos": POSITIONS[self.v_cam.get()],
                 "cam_width": int(self.v_camw.get()), "cam_src": self.rect, "font": self.v_font.get(), "outline": OUTLINES[self.v_outline.get()],
                 "cap_size": float(self.v_size.get()), "cap_pos": float(self.v_pos.get())}
 
