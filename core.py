@@ -111,7 +111,7 @@ def compose_preview(stream, asmr, o, text):
     full_screen = bool(o.get("full_screen"))
     top_h = CH if full_screen else int(CH * o["top_ratio"]) // 2 * 2
     out = Image.new("RGB", (CW, CH), (21, 23, 28))
-    if o["mode"] == "fill":
+    if full_screen or o["mode"] == "fill":
         out.paste(_cover(stream, CW, top_h), (0, 0))
     else:
         out.paste(_cover(stream, CW, top_h).filter(ImageFilter.GaussianBlur(25)), (0, 0))
@@ -470,7 +470,7 @@ def build_cmd(video, st, ln, out, bottom, o, cap=None, bottom_ss=0, subtitles=No
            "bottom-left": (f"{M}", f"{top_h}-h-{M}"), "bottom-right": (f"W-w-{M}", f"{top_h}-h-{M}"),
            "seam-left": (f"{M}", f"{top_h}-h/2"), "seam-center": ("(W-w)/2", f"{top_h}-h/2"),
            "seam-right": (f"W-w-{M}", f"{top_h}-h/2")}
-    fit = o["mode"] == "fit"
+    fit = o["mode"] == "fit" and not full_screen
     names = ["a"] + (["b"] if fit else []) + (["c"] if cam_on else [])
     g = (f"[0:v]split={len(names)}" + "".join(f"[{n}]" for n in names) + ";") if len(names) > 1 else "[0:v]null[a];"
     if fit:
