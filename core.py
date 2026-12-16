@@ -108,7 +108,8 @@ def _cover(im, w, h):
 
 def compose_preview(stream, asmr, o, text):
     """Макет ролика 1080x1920 для предпросмотра (повторяет раскладку ffmpeg)."""
-    top_h = int(CH * o["top_ratio"]) // 2 * 2
+    full_screen = bool(o.get("full_screen"))
+    top_h = CH if full_screen else int(CH * o["top_ratio"]) // 2 * 2
     out = Image.new("RGB", (CW, CH), (21, 23, 28))
     if o["mode"] == "fill":
         out.paste(_cover(stream, CW, top_h), (0, 0))
@@ -116,7 +117,7 @@ def compose_preview(stream, asmr, o, text):
         out.paste(_cover(stream, CW, top_h).filter(ImageFilter.GaussianBlur(25)), (0, 0))
         fg = stream.resize((CW, int(stream.height * CW / stream.width)))
         out.paste(fg, (0, (top_h - fg.height) // 2))
-    if asmr is not None:
+    if asmr is not None and not full_screen:
         out.paste(_cover(asmr, CW, CH - top_h), (0, top_h))
     if o["cam_pos"] != "off":
         cx, cy, cw, chh = o["cam_src"]
@@ -461,8 +462,9 @@ def find_moments(video, clips, L, gap, use_motion, log, heat=None, use_ai=False)
 
 
 def build_cmd(video, st, ln, out, bottom, o, cap=None, bottom_ss=0, subtitles=None):
-    top_h = int(CH * o["top_ratio"]) // 2 * 2
-    bot_h = CH - top_h
+    full_screen = bool(o.get("full_screen"))
+    top_h = CH if full_screen else int(CH * o["top_ratio"]) // 2 * 2
+    bot_h = 0 if full_screen else CH - top_h
     cam_on = o["cam_pos"] != "off"
     pos = {"top-left": (f"{M}", f"{M}"), "top-right": (f"W-w-{M}", f"{M}"),
            "bottom-left": (f"{M}", f"{top_h}-h-{M}"), "bottom-right": (f"W-w-{M}", f"{top_h}-h-{M}"),
@@ -476,7 +478,10 @@ def build_cmd(video, st, ln, out, bottom, o, cap=None, bottom_ss=0, subtitles=No
               f"[b]scale={CW}:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2[top];")
     else:
         g += f"[a]scale={CW}:{top_h}:force_original_aspect_ratio=increase,crop={CW}:{top_h}[top];"
-    g += f"[1:v]scale={CW}:{bot_h}:force_original_aspect_ratio=increase,crop={CW}:{bot_h},setsar=1[bot];[top][bot]vstack[base];"
+    if full_screen:
+        g += "[top]null[base];"
+    else:
+        g += f"[1:v]scale={CW}:{bot_h}:force_original_aspect_ratio=increase,crop={CW}:{bot_h},setsar=1[bot];[top][bot]vstack[base];"
     if cam_on:
         x, y = pos[o["cam_pos"]]
         cx, cy, cw, chh = o["cam_src"]
@@ -498,8 +503,9 @@ def build_cmd(video, st, ln, out, bottom, o, cap=None, bottom_ss=0, subtitles=No
     else:
         video_map = "[v]"
     cmd = [FFMPEG, "-y", "-v", "error", "-ss", str(st), "-t", str(ln), "-i", video]
-    cmd += (["-stream_loop", "-1", "-ss", f"{bottom_ss:.2f}", "-i", bottom] if bottom else
-            ["-f", "lavfi", "-i", f"color=c=0x15171c:s={CW}x{bot_h}:r=30"])
+    if not full_screen:
+        cmd += (["-stream_loop", "-1", "-ss", f"{bottom_ss:.2f}", "-i", bottom] if bottom else
+                ["-f", "lavfi", "-i", f"color=c=0x15171c:s={CW}x{bot_h}:r=30"])
     if cap:
         cmd += ["-loop", "1", "-i", cap[0]]
     cmd += ["-filter_complex_threads", "2", "-filter_complex", g, "-map", video_map,
@@ -665,11 +671,14 @@ def render(video, moments, idxs, o, log):
                 write_srt(parts, srt)
             else:
                 log("Речь не распознана — ролик будет без субтитров.")
-        try:
-            bottom, ss = pick_bottom(random.choice(sel), o, ln, k, log)
-        except Exception as e:
-            log(f"Низ не получился ({e}), будет тёмный фон.")
+        if o.get("full_screen"):
             bottom, ss = None, 0
+        else:
+            try:
+                bottom, ss = pick_bottom(random.choice(sel), o, ln, k, log)
+            except Exception as e:
+                log(f"Низ не получился ({e}), будет тёмный фон.")
+                bottom, ss = None, 0
         if CANCEL.is_set():
             raise RuntimeError("Создание роликов остановлено.")
         log(f"Собираю ролик {k+1}: с {hms(st)} ...")
@@ -688,7 +697,10 @@ def make_preview(video, st, o, text, choice, log, secs=5):
     """Короткий пробный ролик в маленьком размере: список кадров для показа в окне."""
     if CANCEL.is_set():
         raise RuntimeError("Предпросмотр остановлен.")
-    bottom, ss = pick_bottom(choice, o, secs, "pv", log)
+    if o.get("full_screen"):
+        bottom, ss = None, 0
+    else:
+        bottom, ss = pick_bottom(choice, o, secs, "pv", log)
     out = os.path.join(WORK, "preview.mp4")
     r = run(build_cmd(video, st, secs, out, bottom, o, make_cap(text, o, "pv"), ss), capture_output=True, text=True, errors="replace")
     if r.returncode:
