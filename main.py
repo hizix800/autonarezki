@@ -57,6 +57,8 @@ class App(ctk.CTk):
         self._frame_request = 0
         self._library_request = 0
         self._gallery_building = False
+        self._gallery_started = False
+        self._library_started = False
         self.F = ctk.CTkFont(family="Segoe UI", size=14)
         self.FB = ctk.CTkFont(family="Segoe UI", size=15, weight="bold")
         self.FT = ctk.CTkFont(family="Segoe UI", size=25, weight="bold")
@@ -73,8 +75,6 @@ class App(ctk.CTk):
         self.log("Вставь ссылку на видео или стрим с YouTube, Twitch или Kick и нажми «Скачать».")
         self.show("search")
         self.after(150, self.update_preview)
-        self.after(350, self._build_gallery)
-        self.after(450, self._build_library)
         self.after(100, self._pump)
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         threading.Thread(target=core.kill_orphans, daemon=True).start()
@@ -380,6 +380,14 @@ class App(ctk.CTk):
         return "break"
 
     def show(self, key):
+        # Тяжёлые галереи не создаём при запуске: скрытые карточки всё равно
+        # участвуют в расчёте геометрии Tk и замедляют прокрутку других вкладок.
+        if key == "bg" and not self._gallery_started:
+            self._gallery_started = True
+            self._build_gallery()
+        elif key == "library" and not self._library_started:
+            self._library_started = True
+            self._build_library()
         for k, (host, _) in self.pages.items():
             host.grid() if k == key else host.grid_remove()
         for k, b in self.nav.items():
