@@ -10,11 +10,11 @@ from core import (probe, parse_t, HOME, MY, POSITIONS, OUTLINES, FONTS, hms, dur
                   make_preview, compose_preview, download_library, library)
 import anims
 
-# Палитра Klipak: графитовый интерфейс, голубые элементы управления и красные действия.
-BG, SIDE, CARD, CARD2 = "#0B0D12", "#11141B", "#171B24", "#222936"
-ACC, ACC_H, TXT, MUTE = "#36BDF5", "#168FD0", "#F4F7FB", "#9AA8B8"
-ACC2, BORDER, SUCCESS = "#FF4D6D", "#2B3543", "#48D6A0"
-HOT_H = "#E6385B"
+# Палитра Klipak: графитовая основа и розовые акценты по референсу.
+BG, SIDE, CARD, CARD2 = "#101014", "#15151B", "#1B1B22", "#292932"
+ACC, ACC_H, TXT, MUTE = "#FF3B78", "#E52E68", "#F7F7FA", "#A4A4B0"
+ACC2, BORDER, SUCCESS = "#FF3B78", "#34343F", "#48D6A0"
+HOT_H = "#D9235D"
 CAP_MODES = {"Своя для каждого клипа": "per", "Одна для всех": "all", "Нет": "none"}
 STREAM_MODES = {"Целиком": "fit", "На всю часть": "fill"}
 
@@ -211,6 +211,19 @@ class App(ctk.CTk):
         ctk.CTkSlider(f, from_=lo, to=hi, variable=var, progress_color=ACC, button_color=ACC, button_hover_color=ACC_H,
                       fg_color=CARD2).pack(side="left", fill="x", expand=True)
 
+    def switch_row(self, parent, label, variable, command=None):
+        """Компактный тумблер в стиле референса: розовый ON, серый OFF."""
+        f = ctk.CTkFrame(parent, fg_color="transparent")
+        f.pack(fill="x", padx=18, pady=5)
+        ctk.CTkLabel(f, text=label, font=self.F, text_color=TXT,
+                     anchor="w").pack(side="left", fill="x", expand=True)
+        ctk.CTkSwitch(f, text="", variable=variable, command=command,
+                      width=46, height=26, switch_width=42, switch_height=22,
+                      progress_color=ACC, button_color="#FFFFFF",
+                      button_hover_color="#E8E8EC", fg_color="#484852",
+                      hover=False).pack(side="right", padx=(8, 2))
+        return f
+
     def _ui(self):
         # Верхняя панель в стиле референсов + три рабочие колонки.
         self.grid_columnconfigure(0, weight=0)
@@ -405,7 +418,7 @@ class App(ctk.CTk):
         self.sec.set("45")
         self.sec.pack(side="left", padx=8)
         ctk.CTkCheckBox(c3, text="Учитывать движение в кадре (медленнее)", variable=self.v_motion, fg_color=ACC, hover_color=ACC_H, font=self.F).pack(anchor="w", padx=18, pady=4)
-        ctk.CTkCheckBox(c3, text="MAXIMUM: автоматически распознать и добавить субтитры", variable=self.v_auto_subs, fg_color=ACC, hover_color=ACC_H, font=self.F).pack(anchor="w", padx=18, pady=4)
+        self.switch_row(c3, "Автоматически распознать и добавить субтитры", self.v_auto_subs, self._changed)
         lf = ctk.CTkFrame(c3, fg_color="transparent")
         lf.pack(anchor="w", padx=18, pady=(0, 8))
         ctk.CTkLabel(lf, text="Язык речи:", font=self.FS, text_color=MUTE).pack(side="left", padx=(0, 8))
@@ -770,9 +783,9 @@ class App(ctk.CTk):
             fg_color=CARD2, button_color=CARD2).pack(side="left")
 
         c = self.card(p, "Субтитры")
-        ctk.CTkCheckBox(c, text="Автоматически распознавать и добавлять субтитры",
-            variable=self.v_auto_subs, fg_color=ACC, hover_color=ACC_H,
-            font=self.F).pack(anchor="w", padx=18, pady=(0, 8))
+        self.switch_row(c, "Субтитры", self.v_auto_subs, self._changed)
+        ctk.CTkLabel(c, text="Включи, чтобы автоматически распознать речь и добавить субтитры в клипы.",
+            font=self.FS, text_color=MUTE).pack(anchor="w", padx=18, pady=(2, 8))
         f = self.row(c, "Язык распознавания")
         ctk.CTkOptionMenu(f, values=["Авто", "Русский", "English"], variable=self.v_sub_lang,
             width=150, fg_color=CARD2, button_color=CARD2).pack(side="left")
