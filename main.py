@@ -27,6 +27,11 @@ class App(ctk.CTk):
         self.geometry("1440x900")
         self.minsize(1100, 700)
         self.q = queue.Queue()
+        self._progress_lock = threading.Lock()
+        self._latest_progress = None
+        self._preview_request = 0
+        self._preview_busy = False
+        self._preview_pending = None
         self.video = None
         self.moments, self.m_frames, self.m_vars, self.m_cards, self.m_entries = [], [], [], [], []
         self.captions, self.cap_all, self.cur_idx = {}, "", None
@@ -883,12 +888,19 @@ class App(ctk.CTk):
         self._schedule_settings_save()
         self._stop_play()
         if self._pv_job:
-            self.after_cancel(self._pv_job)
-        self._pv_job = self.after(180, self.update_preview)
+            try:
+                self.after_cancel(self._pv_job)
+            except tk.TclError:
+                pass
+        # При перетаскивании ползунков не запускаем тяжёлый рендер на каждый пиксель.
+        self._pv_job = self.after(320, self.update_preview)
 
     def update_preview(self):
         self._pv_job = None
         if not self.winfo_exists():
+            return
+        if self._preview_busy:
+            self._preview_pending = True
             return
         src = self.stream_img
         if src is None:
@@ -897,12 +909,25 @@ class App(ctk.CTk):
                 ImageDraw.Draw(self._placeholder_img).text((235, 175), "Здесь будет кадр стрима", fill=(150, 160, 190))
             src = self._placeholder_img
         try:
-            im = compose_preview(src, self._bottom_img(), self.design_opts(), self._cur_text())
-            im.thumbnail((self.pv_w, self.pv_h))
-            self.pv_img = ImageTk.PhotoImage(im)
-            self.pv.configure(image=self.pv_img)
+            # Все обращения к Tk-переменным делаем здесь, в UI-потоке.
+            source = src.copy()
+            bottom = self._bottom_img()
+            bottom = bottom.copy() if bottom is not None else None
+            opts = self.design_opts()
+            text = self._cur_text()
+            self._preview_request += 1
+            request_id = self._preview_request
+            self._preview_busy = True
+            def compose():
+                try:
+                    im = compose_preview(source, bottom, opts, text)
+                    im.thumbnail((self.pv_w, self.pv_h), Image.Resampling.BILINEAR)
+                    self.q.put(("preview", (request_id, im)))
+                except Exception as e:
+                    self.q.put(("preview_error", str(e)))
+            threading.Thread(target=compose, daemon=True).start()
         except Exception as e:
-            self.log("Не удалось обновить предпросмотр: " + str(e))
+            self.log("Не удалось подготовить предпросмотр: " + str(e))
 
     def _pv_drag(self, e):
         self.v_pos.set(max(0, min(100, e.y / self.pv_h * 100)))
@@ -990,15 +1015,23 @@ class App(ctk.CTk):
 
     # ---------- задачи
     def log(self, s):
-        self.logbox.insert("end", s + "\n")
-        self.logbox.see("end")
+        try:
+            self.logbox.insert("end", str(s) + "\n")
+            # Не даём журналу разрастаться до тысяч строк и тормозить перерисовку.
+            lines = int(self.logbox.index("end-1c").split(".")[0])
+            if lines > 350:
+                self.logbox.delete("1.0", f"{lines - 300}.0")
+            self.logbox.see("end")
+        except tk.TclError:
+            pass
 
     def _lg(self, s):
         self.q.put(("log", s))
 
     def _lp(self, data):
-        # Передаём данные прогресса из рабочего потока в UI-поток.
-        self.q.put(("progress", data))
+        # Прогресс скачивания заменяем последним значением, а не копим очередь.
+        with self._progress_lock:
+            self._latest_progress = data
 
     @staticmethod
     def _human_bytes(value):
@@ -1063,38 +1096,67 @@ class App(ctk.CTk):
         threading.Thread(target=work, daemon=True).start()
 
     def _pump(self):
+        # Короткие порции работы не дают фоновой загрузке блокировать прокрутку.
         processed = 0
+        deadline = __import__("time").monotonic() + 0.008
+        logs = []
         try:
-            while processed < 100:
+            while processed < 35 and __import__("time").monotonic() < deadline:
                 k, v = self.q.get_nowait()
                 processed += 1
                 if k == "log":
-                    self.log(v)
+                    logs.append(str(v))
                     continue
-                if k == "progress":
-                    self._show_progress(v)
-                    continue
+                if logs:
+                    self.log("\n".join(logs))
+                    logs.clear()
                 if k == "callback":
                     try:
                         v()
                     except Exception as e:
                         self.log("Ошибка обновления интерфейса: " + str(e))
                     continue
-                self.bar.stop()
-                self.bar.set(0)
-                self.progress_info.configure(text="Операция завершена" if k == "done" else "Операция остановлена или завершилась с ошибкой")
-                self._task_running = False
-                self.b_stop.configure(state="disabled")
-                for b in self.busy_btns:
-                    b.configure(state="normal")
-                if k == "err":
-                    self.log("Ошибка: " + v)
-                    messagebox.showerror("Ошибка", v[:500])
-                else:
-                    v[0](v[1])
+                if k == "preview":
+                    request_id, im = v
+                    self._preview_busy = False
+                    if request_id == self._preview_request and self.winfo_exists():
+                        self.pv_img = ImageTk.PhotoImage(im)
+                        self.pv.configure(image=self.pv_img)
+                    if self._preview_pending:
+                        self._preview_pending = False
+                        if self._pv_job:
+                            self.after_cancel(self._pv_job)
+                        self._pv_job = self.after(120, self.update_preview)
+                    continue
+                if k == "preview_error":
+                    self._preview_busy = False
+                    self.log("Не удалось обновить предпросмотр: " + v)
+                    continue
+                if k == "err" or k == "done":
+                    self.bar.stop()
+                    self.bar.set(0)
+                    self.progress_info.configure(text="Операция завершена" if k == "done" else "Операция остановлена или завершилась с ошибкой")
+                    self._task_running = False
+                    self.b_stop.configure(state="disabled")
+                    for b in self.busy_btns:
+                        b.configure(state="normal")
+                    if k == "err":
+                        self.log("Ошибка: " + v)
+                        messagebox.showerror("Ошибка", v[:500])
+                    else:
+                        v[0](v[1])
+            if logs:
+                self.log("\n".join(logs))
         except queue.Empty:
-            pass
-        self.after(100, self._pump)
+            if logs:
+                self.log("\n".join(logs))
+        # Прогресс — только самое свежее значение, очередь им не засоряется.
+        with self._progress_lock:
+            latest = self._latest_progress
+            self._latest_progress = None
+        if latest is not None:
+            self._show_progress(latest)
+        self.after(35, self._pump)
 
     def on_download(self):
         url = self.url.get().strip()
