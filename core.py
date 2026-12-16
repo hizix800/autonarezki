@@ -461,7 +461,7 @@ def find_moments(video, clips, L, gap, use_motion, log, heat=None, use_ai=False)
     return [(st, ln, normalized[i]) for i, (st, ln, _) in enumerate(raw)]
 
 
-def build_cmd(video, st, ln, out, bottom, o, cap=None, bottom_ss=0, subtitles=None):
+def build_cmd(video, st, ln, out, bottom, o, cap=None, bottom_ss=0, subtitles=None, mute_intervals=None, ad_blur=None):
     full_screen = bool(o.get("full_screen"))
     top_h = CH if full_screen else int(CH * o["top_ratio"]) // 2 * 2
     bot_h = 0 if full_screen else CH - top_h
@@ -472,7 +472,16 @@ def build_cmd(video, st, ln, out, bottom, o, cap=None, bottom_ss=0, subtitles=No
            "seam-right": (f"W-w-{M}", f"{top_h}-h/2")}
     fit = o["mode"] == "fit" and not full_screen
     names = ["a"] + (["b"] if fit else []) + (["c"] if cam_on else [])
-    g = (f"[0:v]split={len(names)}" + "".join(f"[{n}]" for n in names) + ";") if len(names) > 1 else "[0:v]null[a];"
+    source_label = "0:v"
+    g = ""
+    if ad_blur and len(ad_blur) == 4:
+        ax, ay, aw, ah = [max(0.0, min(1.0, float(v))) for v in ad_blur]
+        if aw > 0.005 and ah > 0.005 and ax + aw <= 1.001 and ay + ah <= 1.001:
+            g += (f"[0:v]split=2[adsharp][adsrc];"
+                  f"[adsrc]crop=iw*{aw:.5f}:ih*{ah:.5f}:iw*{ax:.5f}:ih*{ay:.5f},boxblur=24:12[adblur];"
+                  f"[adsharp][adblur]overlay=x=main_w*{ax:.5f}:y=main_h*{ay:.5f}[adclean];")
+            source_label = "adclean"
+    g += (f"[{source_label}]split={len(names)}" + "".join(f"[{n}]" for n in names) + ";") if len(names) > 1 else f"[{source_label}]null[a];"
     if fit:
         g += (f"[a]scale={CW}:{top_h}:force_original_aspect_ratio=increase,crop={CW}:{top_h},boxblur=25:3[bg];"
               f"[b]scale={CW}:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2[top];")
@@ -509,8 +518,15 @@ def build_cmd(video, st, ln, out, bottom, o, cap=None, bottom_ss=0, subtitles=No
                 ["-f", "lavfi", "-i", f"color=c=0x15171c:s={CW}x{bot_h}:r=30"])
     if cap:
         cmd += ["-loop", "1", "-i", cap[0]]
+    audio_map = "0:a?"
+    if mute_intervals:
+        expr = "+".join(f"between(t,{max(0.0,float(a)-0.10):.3f},{min(float(ln),float(b)+0.12):.3f})"
+                        for a, b in mute_intervals if float(b) > float(a))
+        if expr:
+            g += f";[0:a]volume=0:enable='{expr}'[censored_audio]"
+            audio_map = "[censored_audio]"
     cmd += ["-filter_complex_threads", "2", "-filter_complex", g, "-map", video_map,
-            "-map", "0:a?", "-t", str(ln), "-r", "30", "-c:v", "libx264",
+            "-map", audio_map, "-t", str(ln), "-r", "30", "-c:v", "libx264",
             "-preset", "veryfast", "-crf", "23", "-threads", "2",
             "-pix_fmt", "yuv420p", "-c:a", "aac", "-b:a", "128k",
             "-movflags", "+faststart", out]
@@ -654,6 +670,31 @@ def subtitle_filter_path(path):
     return value
 
 
+PROFANITY_WORDS = {
+    "бля", "блять", "блядь", "сука", "сучка", "нахуй", "нахуя", "похуй",
+    "хуй", "хуя", "пизда", "пиздец", "ебать", "ебал", "ебан", "ебл",
+    "заеб", "уеб", "мудак", "гандон", "fuck", "fucking", "fucked",
+    "shit", "bullshit", "bitch", "asshole", "cunt"
+}
+
+
+def profanity_intervals(segments):
+    """Находит таймкоды нецензурных слов в результатах Whisper."""
+    found = []
+    roots = ("пизд", "еб", "ху", "бляд", "нах", "заеб", "уеб")
+    for a, b, text in segments:
+        words = re.findall(r"[a-zа-яё]+", str(text).lower())
+        if any(word in PROFANITY_WORDS or word.startswith(roots) for word in words):
+            found.append((max(0.0, float(a)), max(float(a), float(b))))
+    merged = []
+    for a, b in sorted(found):
+        if merged and a <= merged[-1][1] + 0.08:
+            merged[-1] = (merged[-1][0], max(merged[-1][1], b))
+        else:
+            merged.append((a, b))
+    return merged
+
+
 def render(video, moments, idxs, o, log):
     os.makedirs(o["out_dir"], exist_ok=True)
     sel = list(o.get("bg_sel") or [None])
@@ -665,13 +706,19 @@ def render(video, moments, idxs, o, log):
         out = os.path.join(o["out_dir"], f"clip_{k+1}_{hms(st).replace(':', '-')}.mp4")
         cap = make_cap(clip_text(o, k), o, k)
         srt = None
-        if o.get("auto_subtitles"):
+        mute_intervals = []
+        if o.get("auto_subtitles") or o.get("censor_profanity"):
             parts = transcribe_clip(video, st, ln, log, o.get("subtitle_language", "auto"))
-            if parts:
+            if o.get("auto_subtitles") and parts:
                 srt = os.path.join(WORK, f"subs_{k}.srt")
                 write_srt(parts, srt)
-            else:
+            elif o.get("auto_subtitles"):
                 log("Речь не распознана — ролик будет без субтитров.")
+            if o.get("censor_profanity") and parts:
+                mute_intervals = profanity_intervals(parts)
+                log(f"Цензура речи: найдено слов для заглушения — {len(mute_intervals)}.")
+            elif o.get("censor_profanity"):
+                log("Не удалось распознать речь для цензуры.")
         if o.get("full_screen"):
             bottom, ss = None, 0
         else:
@@ -683,7 +730,8 @@ def render(video, moments, idxs, o, log):
         if CANCEL.is_set():
             raise RuntimeError("Создание роликов остановлено.")
         log(f"Собираю ролик {k+1}: с {hms(st)} ...")
-        r = run(build_cmd(video, st, ln, out, bottom, o, cap, ss, srt), capture_output=True, text=True, errors="replace")
+        ad_rect = o.get("ad_blur_rect") if o.get("blur_ads") else None
+        r = run(build_cmd(video, st, ln, out, bottom, o, cap, ss, srt, mute_intervals=mute_intervals, ad_blur=ad_rect), capture_output=True, text=True, errors="replace")
         if CANCEL.is_set():
             raise RuntimeError("Создание роликов остановлено.")
         if r.returncode:
