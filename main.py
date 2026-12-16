@@ -298,6 +298,9 @@ class App(ctk.CTk):
             host = ctk.CTkFrame(center, fg_color="transparent")
             host.grid(row=0, column=0, sticky="nsew")
             inner = ctk.CTkScrollableFrame(host, fg_color="transparent") if scroll else ctk.CTkFrame(host, fg_color="transparent")
+            if scroll:
+                # A fixed scroll increment avoids fractional pixel churn while dragging/using the wheel.
+                inner._parent_canvas.configure(yscrollincrement=24, highlightthickness=0, bd=0)
             inner.pack(fill="both", expand=True)
             self.pages[key] = (host, inner)
         self._page_search(self.pages["search"][1])
@@ -1048,17 +1051,26 @@ class App(ctk.CTk):
     # ---------- задачи
     def log(self, s):
         try:
+            # Не перетаскиваем пользователя вниз, если он читает старые сообщения.
+            view = self.logbox.yview()
+            follow_tail = not view or view[1] >= 0.985
             self.logbox.insert("end", str(s) + "\n")
-            # Не даём журналу разрастаться до тысяч строк и тормозить перерисовку.
+            # Жёстко ограничиваем журнал, чтобы Textbox не разрастался во время долгой загрузки.
             lines = int(self.logbox.index("end-1c").split(".")[0])
-            if lines > 350:
-                self.logbox.delete("1.0", f"{lines - 300}.0")
-            self.logbox.see("end")
+            if lines > 220:
+                self.logbox.delete("1.0", f"{lines - 180}.0")
+            if follow_tail:
+                self.logbox.see("end")
         except tk.TclError:
             pass
 
     def _lg(self, s):
-        self.q.put(("log", s))
+        # Защита от лавины диагностических сообщений от downloader/ffmpeg.
+        try:
+            if self.q.qsize() < 250:
+                self.q.put(("log", s))
+        except Exception:
+            pass
 
     def _lp(self, data):
         # Прогресс скачивания заменяем последним значением, а не копим очередь.
@@ -1128,12 +1140,12 @@ class App(ctk.CTk):
         threading.Thread(target=work, daemon=True).start()
 
     def _pump(self):
-        # Короткие порции работы не дают фоновой загрузке блокировать прокрутку.
+        # Реже обращаемся к Tk во время фоновой загрузки; лог объединяем пакетами.
         processed = 0
-        deadline = __import__("time").monotonic() + 0.008
+        deadline = __import__("time").monotonic() + 0.004
         logs = []
         try:
-            while processed < 35 and __import__("time").monotonic() < deadline:
+            while processed < 16 and __import__("time").monotonic() < deadline:
                 k, v = self.q.get_nowait()
                 processed += 1
                 if k == "log":
@@ -1188,7 +1200,7 @@ class App(ctk.CTk):
             self._latest_progress = None
         if latest is not None:
             self._show_progress(latest)
-        self.after(35, self._pump)
+        self.after(85, self._pump)
 
     def on_download(self):
         url = self.url.get().strip()
