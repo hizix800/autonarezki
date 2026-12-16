@@ -263,8 +263,12 @@ class App(ctk.CTk):
                               text_color=TXT, command=lambda k=key: self.show(k))
             b.pack(fill="x", padx=10, pady=3)
             self.nav[key] = b
-        ctk.CTkFrame(side, height=1, fg_color=CARD2).pack(fill="x", padx=14, pady=14)
-        ctk.CTkLabel(side, text="QUICK ACTIONS", font=self.FS,
+        ctk.CTkFrame(side, height=1, fg_color=CARD2).pack(fill="x", padx=14, pady=12)
+        ctk.CTkLabel(side, text="БЫСТРЫЕ НАСТРОЙКИ", font=self.FS,
+                     text_color=MUTE).pack(anchor="w", padx=18, pady=(0, 4))
+        self.switch_row(side, "Субтитры", self.v_auto_subs, self._changed)
+        ctk.CTkFrame(side, height=1, fg_color=CARD2).pack(fill="x", padx=14, pady=10)
+        ctk.CTkLabel(side, text="ДЕЙСТВИЯ", font=self.FS,
                      text_color=MUTE).pack(anchor="w", padx=18, pady=(0, 8))
         self.b_render = self.btn(side, "✂   Собрать ролики", self.on_render,
                                  accent=True, height=46)
@@ -313,7 +317,7 @@ class App(ctk.CTk):
         prev = ctk.CTkFrame(self, width=336, fg_color=CARD, corner_radius=18, border_width=1, border_color=BORDER)
         prev.grid(row=1, column=2, sticky="ns", padx=(0, 14), pady=14)
         prev.grid_propagate(False)
-        ctk.CTkLabel(prev, text="▯  LIVE PREVIEW", font=self.FB,
+        ctk.CTkLabel(prev, text="▯  ПРЕДПРОСМОТР КЛИПА", font=self.FB,
                      text_color=TXT).pack(pady=(16, 10))
         fr = ctk.CTkFrame(prev, fg_color="#07080b", corner_radius=14)
         fr.pack(padx=16)
