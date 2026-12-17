@@ -448,9 +448,11 @@ def _whisper_highlight_signal(video, log):
     return signal
 
 
-def find_moments(video, clips, L, gap, use_motion, log, heat=None, use_ai=False):
+def find_moments(video, clips, L, gap, use_motion, log, heat=None, use_ai=False, progress=None):
+    if progress: progress({"stage": "Анализ звука", "percent": 8, "clips_done": 0, "clips_total": clips})
     log("Анализирую звук...")
     rms = audio_rms(video)
+    if progress: progress({"stage": "Оценка звуковых пиков", "percent": 32, "clips_done": 0, "clips_total": clips})
     if len(rms) == 0:
         raise RuntimeError("В видео не найдена аудиодорожка. Для автоматического поиска моментов нужен звук.")
     a = _smooth(rms, 3)
@@ -460,10 +462,12 @@ def find_moments(video, clips, L, gap, use_motion, log, heat=None, use_ai=False)
     if use_motion:
         log("Анализирую движение (долго на длинных записях)...")
         m = motion(video)
+        if progress: progress({"stage": "Анализ движения", "percent": 58, "clips_done": 0, "clips_total": clips})
         if len(m):
             n = min(len(score), len(m))
             score = score[:n] + 0.5 * _z(_smooth(m[:n], 3))
     if use_ai:
+        if progress: progress({"stage": "Распознавание речи", "percent": 66, "clips_done": 0, "clips_total": clips})
         speech = _whisper_highlight_signal(video, log)
         if len(speech):
             n = min(len(score), len(speech))
@@ -492,7 +496,9 @@ def find_moments(video, clips, L, gap, use_motion, log, heat=None, use_ai=False)
     raw.sort(key=lambda t: -t[2])
     # Это относительный рейтинг внутри текущего видео, а не прогноз просмотров.
     normalized = normalize_scores([item[2] for item in raw])
-    return [(st, ln, normalized[i]) for i, (st, ln, _) in enumerate(raw)]
+    result = [(st, ln, normalized[i]) for i, (st, ln, _) in enumerate(raw)]
+    if progress: progress({"stage": "Клипы найдены", "percent": 72, "clips_done": 0, "clips_total": len(result)})
+    return result
 
 
 def build_cmd(video, st, ln, out, bottom, o, cap=None, bottom_ss=0, subtitles=None, mute_intervals=None, ad_blur=None):
@@ -732,11 +738,13 @@ def profanity_intervals(segments):
     return merged
 
 
-def render(video, moments, idxs, o, log):
+def render(video, moments, idxs, o, log, progress=None):
     os.makedirs(o["out_dir"], exist_ok=True)
     sel = list(o.get("bg_sel") or [None])
     done = []
-    for k in idxs:
+    total = len(idxs)
+    for pos, k in enumerate(idxs):
+        if progress: progress({"stage": f"Монтаж клипа {pos + 1} из {total}", "percent": 72 + (pos / max(1, total)) * 27, "clips_done": len(done), "clips_total": total})
         if CANCEL.is_set():
             raise RuntimeError("Создание роликов остановлено.")
         st, ln, _ = moments[k]
@@ -776,6 +784,7 @@ def render(video, moments, idxs, o, log):
         else:
             done.append(out)
             log("  готово: " + out)
+            if progress: progress({"stage": f"Готово клипов: {len(done)} из {total}", "percent": 72 + ((pos + 1) / max(1, total)) * 28, "clips_done": len(done), "clips_total": total})
     return done
 
 
