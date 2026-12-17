@@ -322,6 +322,36 @@ class App(ctk.CTk):
         self.b_play=self.btn(prev,"▶   ТЕСТОВЫЙ РЕНДЕР",self.on_play,height=42,corner_radius=12)
         self.b_play.pack(fill="x",padx=18,pady=(8,16)); self.busy_btns.append(self.b_play)
 
+    def _on_mousewheel(self, event):
+        """Прокручивает активную страницу колесом мыши на Windows и Linux."""
+        pages = getattr(self, "pages", {})
+        for host, inner in pages.values():
+            try:
+                if not host.winfo_ismapped():
+                    continue
+                x, y = event.x_root, event.y_root
+                left, top = host.winfo_rootx(), host.winfo_rooty()
+                if not (left <= x < left + host.winfo_width() and
+                        top <= y < top + host.winfo_height()):
+                    continue
+                canvas = getattr(inner, "_parent_canvas", None)
+                if canvas is None:
+                    return None
+                if getattr(event, "num", None) == 4:
+                    steps = -3
+                elif getattr(event, "num", None) == 5:
+                    steps = 3
+                else:
+                    delta = getattr(event, "delta", 0)
+                    if not delta:
+                        return None
+                    steps = -int(delta / 120) if abs(delta) >= 120 else (-1 if delta > 0 else 1)
+                canvas.yview_scroll(steps, "units")
+                return "break"
+            except (tk.TclError, AttributeError):
+                return None
+        return None
+
     def _url_keyboard_layout(self, event):
         """Позволяет печатать URL, даже если активна русская раскладка."""
         if not event.char or event.state & 0x4:  # Ctrl/комбинации оставляем Tk
