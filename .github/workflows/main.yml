@@ -104,8 +104,52 @@ jobs:
           antivirus detection. The checksum confirms file integrity, not that
           the file is malware-free.
           '@ | Set-Content "$package/READ-ME-FIRST.txt" -Encoding utf8
-          Compress-Archive -Path "$package/*" -DestinationPath "dist/Klipak-windows.zip" -Force
+          Compress-Archive -Path "$package/*", "dist/Klipak-Setup.exe" -DestinationPath "dist/Klipak-windows.zip" -Force
           "SHA256: $hash" | Write-Output
+
+      - name: Build Windows installer
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          choco install innosetup --yes --no-progress
+          $iscc = "C:\Program Files (x86)\Inno Setup 6\ISCC.exe"
+          if (!(Test-Path $iscc)) { throw "Inno Setup compiler not found: $iscc" }
+          @'
+          #define MyAppName "Klipak"
+          #define MyAppVersion "1.0.0"
+          #define MyAppPublisher "Klipak"
+          [Setup]
+          AppId={{A4C1D4B2-8A19-4E63-9A2D-5B0F8A31C721}
+          AppName={#MyAppName}
+          AppVersion={#MyAppVersion}
+          AppPublisher={#MyAppPublisher}
+          DefaultDirName={localappdata}\Programs\Klipak
+          DefaultGroupName=Klipak
+          DisableProgramGroupPage=yes
+          PrivilegesRequired=lowest
+          OutputDir=dist
+          OutputBaseFilename=Klipak-Setup
+          SetupIconFile=assets\klipak.ico
+          UninstallDisplayIcon={app}\Klipak.exe
+          Compression=lzma2
+          SolidCompression=yes
+          WizardStyle=modern
+          ArchitecturesInstallIn64BitMode=x64
+          [Languages]
+          Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
+          Name: "english"; MessagesFile: "compiler:Default.isl"
+          [Tasks]
+          Name: "desktopicon"; Description: "Создать ярлык на рабочем столе"; GroupDescription: "Дополнительные ярлыки:"
+          [Files]
+          Source: "dist\Klipak.exe"; DestDir: "{app}"; Flags: ignoreversion
+          [Icons]
+          Name: "{autoprograms}\Klipak"; Filename: "{app}\Klipak.exe"
+          Name: "{autodesktop}\Klipak"; Filename: "{app}\Klipak.exe"; Tasks: desktopicon
+          [Run]
+          Filename: "{app}\Klipak.exe"; Description: "Запустить Klipak"; Flags: postinstall nowait skipifsilent
+          '@ | Set-Content "Klipak.iss" -Encoding utf8
+          & $iscc "Klipak.iss"
+          if (!(Test-Path "dist/Klipak-Setup.exe")) { throw "Installer was not created" }
 
       - name: Attest executable provenance
         uses: actions/attest-build-provenance@v2
