@@ -6,7 +6,7 @@ from tkinter import filedialog, messagebox
 import customtkinter as ctk
 from PIL import Image, ImageTk, ImageDraw
 import core
-from core import (probe, parse_t, HOME, MY, POSITIONS, OUTLINES, FONTS, hms, duration, download, get_frame, find_moments, render,
+from core import (probe, get_stream_source, parse_t, HOME, MY, POSITIONS, OUTLINES, FONTS, hms, duration, download, get_frame, find_moments, render,
                   make_preview, compose_preview, download_library, library)
 import anims
 
@@ -72,7 +72,7 @@ class App(ctk.CTk):
         self.bind_all("<MouseWheel>", self._on_mousewheel, add="+")
         self.bind_all("<Button-4>", self._on_mousewheel, add="+")
         self.bind_all("<Button-5>", self._on_mousewheel, add="+")
-        self.log("Вставь ссылку на видео или стрим с YouTube, Twitch или Kick и нажми «Скачать».")
+        self.log("Вставь ссылку на запись Twitch — Klipak найдёт и смонтирует клипы без загрузки полного VOD.")
         self.show("search")
         self.after(150, self.update_preview)
         self.after(100, self._pump)
@@ -386,7 +386,7 @@ class App(ctk.CTk):
     # ---------- страница: поиск
     def _page_search(self, p):
         c = self.card(p, "1. Видео или стрим по ссылке")
-        self.url = ctk.CTkEntry(c, placeholder_text="Ссылка на видео или стрим: YouTube, Twitch, Kick…", height=42, corner_radius=12, fg_color=CARD2, border_width=0)
+        self.url = ctk.CTkEntry(c, placeholder_text="Ссылка на запись Twitch (VOD)", height=42, corner_radius=12, fg_color=CARD2, border_width=0)
         self.url.pack(fill="x", padx=18, pady=(0, 8))
         self.url.bind("<KeyPress>", self._url_keyboard_layout)
         ctk.CTkCheckBox(c, text="AI-анализ речи (Whisper tiny) — точнее ищет яркие реплики",
@@ -401,7 +401,7 @@ class App(ctk.CTk):
         self.height = ctk.CTkOptionMenu(f, values=["480", "720", "1080"], width=90, height=38, fg_color=CARD2, button_color=CARD2, button_hover_color="#2e3348")
         self.height.set("720")
         self.height.pack(side="left")
-        self.b_dl = self.btn(f, "Скачать", self.on_download, accent=True)
+        self.b_dl = self.btn(f, "Найти и смонтировать", self.on_download, accent=True)
         self.b_dl.pack(side="right")
         self.busy_btns.append(self.b_dl)
         self.btn(f, "📁 Свой файл", self.on_open_file, width=120).pack(side="right", padx=8)
@@ -1200,44 +1200,53 @@ class App(ctk.CTk):
     def on_download(self):
         url = self.url.get().strip()
         if not url:
-            messagebox.showinfo("Ссылка", "Вставь ссылку на видео или стрим")
+            messagebox.showinfo("Ссылка", "Вставь ссылку на запись Twitch (VOD).")
             return
-        self.log("Проверяю ссылку...")
-        self.bg(lambda: probe(url), lambda info: self._after_probe(url, info))
+        height = self.height.get()
+        self.log("Проверяю запись Twitch...")
+        self.bg(lambda: get_stream_source(url, height), self._stream_ready)
 
-    def _after_probe(self, url, info):
-        dur, title, live = info
-        try:
-            s, e = parse_t(self.start.get()), parse_t(self.end.get())
-        except ValueError:
-            messagebox.showinfo("Время", "Время нужно писать так: 1:30:00 или 12:30")
-            return
-        if live:
-            messagebox.showinfo("Прямой эфир", "Похоже, это идёт прямой эфир. Дождись конца стрима и вставь ссылку на запись.")
-            return
-        if s is not None and e is not None and e <= s:
-            messagebox.showinfo("Время", "Время «До» должно быть больше времени «С».")
-            return
-        if dur and s is not None and s >= dur:
-            messagebox.showinfo("Время", "Начало отрезка находится за пределами видео.")
-            return
-        if dur and e is not None and e > dur:
-            messagebox.showinfo("Время", f"Конец отрезка не может быть позже длительности видео ({hms(dur)}).")
-            return
-        if dur:
-            self.log(f"Найдено: «{title[:70]}», длительность {hms(dur)}")
-        part = ((e if e is not None else dur) - (s or 0)) if dur else 0
-        if part > 5400:
-            gb = part / 3600 * 2.5
-            if not messagebox.askyesno("Длинное видео", f"Это около {hms(part)} видео: скачать придётся примерно {gb:.0f} ГБ, и это займёт много времени.\n\n"
-                                       "Лучше указать нужный кусок в полях «С» и «До». Скачать всё равно?"):
-                self.log("Укажи в полях «С» и «До» нужный отрезок и нажми «Скачать» снова.")
-                return
-        self.log("Скачиваю...")
-        # Считываем значения Tk в главном потоке: рабочий поток не должен обращаться к виджетам.
-        start_text, end_text, height = self.start.get(), self.end.get(), self.height.get()
-        self.bg(lambda: download(url, start_text, end_text, height, self._lg, self._lp), self._downloaded)
+    def _stream_ready(self, result):
+        source, video_duration, title = result
+        self.video, self.heat = source, None
+        self.log(f"Запись найдена: «{title[:70]}», {hms(video_duration)}.")
+        self.log("Полный VOD не скачивается. Анализирую поток и ищу лучшие моменты...")
+        self._set_busy_for_pipeline()
+        self.bg(lambda: (get_frame(source, min(1, max(0, video_duration - 1))), video_duration), self._stream_preview_ready)
 
+    def _set_busy_for_pipeline(self):
+        self._task_running = True
+        for b in self.busy_btns:
+            b.configure(state="disabled")
+        self.b_stop.configure(state="normal")
+        self.progress_info.configure(text="Анализ записи Twitch…")
+        self.bar.start()
+
+    def _stream_preview_ready(self, result):
+        frame, video_duration = result
+        self._set_frame(frame)
+        self._changed()
+        self._auto_find_and_render()
+
+    def _auto_find_and_render(self):
+        n, L, m, use_ai = int(self.n_clips.get()), int(self.sec.get()), self.v_motion.get(), self.v_ai.get()
+        video = self.video
+        def job():
+            moments = find_moments(video, n, L, 60, m, self._lg, None, use_ai=use_ai)
+            frames = [get_frame(video, st + 0.4 * ln) for st, ln, _ in moments]
+            return moments, frames
+        self.bg(job, self._auto_found)
+
+    def _auto_found(self, result):
+        self._found(result)
+        if not self.moments:
+            self.log("Не удалось найти подходящие фрагменты.")
+            return
+        idxs = list(range(len(self.moments)))
+        options = self._opts()
+        source, moments = self.video, list(self.moments)
+        self.log(f"Найдено {len(idxs)} моментов. Автоматически монтирую клипы...")
+        self.bg(lambda: render(source, moments, idxs, options, self._lg), self._render_finished)
     def on_open_file(self):
         p = filedialog.askopenfilename(title="Выбери видео", filetypes=[("Видео", "*.mp4 *.mkv *.mov *.webm *.avi *.ts"), ("Все файлы", "*.*")])
         if p:
@@ -1260,7 +1269,7 @@ class App(ctk.CTk):
 
     def on_find(self):
         if not self.video:
-            messagebox.showinfo("Моменты", "Сначала скачай видео.")
+            messagebox.showinfo("Моменты", "Сначала вставь ссылку на запись Twitch.")
             return
         n, L, m = int(self.n_clips.get()), int(self.sec.get()), self.v_motion.get()
         video, heat, use_ai = self.video, self.heat, self.v_ai.get()
@@ -1343,7 +1352,7 @@ class App(ctk.CTk):
     def on_render(self):
         idxs = [i for i, v in enumerate(self.m_vars) if v.get()]
         if not self.video or not idxs:
-            messagebox.showinfo("Ролики", "Сначала скачай видео, найди моменты и отметь нужные галочками.")
+            messagebox.showinfo("Ролики", "Сначала запусти автоматический поиск клипов по записи Twitch.")
             return
         o = self._opts()
         video, moments = self.video, list(self.moments)
