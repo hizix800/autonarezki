@@ -1197,6 +1197,7 @@ class App(ctk.CTk):
     def _stream_ready(self, result):
         source, video_duration, title = result
         self.video, self.heat = source, None
+        self.video_duration = video_duration
         self.log(f"Запись найдена: «{title[:70]}», {hms(video_duration)}.")
         self.log("Полный VOD не скачивается. Анализирую поток и ищу лучшие моменты...")
         self._lp({"stage": "Подготовка потока", "percent": 5, "clips_done": 0, "clips_total": int(self.n_clips.get())})
@@ -1212,7 +1213,7 @@ class App(ctk.CTk):
         n, L, m, use_ai = int(self.n_clips.get()), int(self.sec.get()), self.v_motion.get(), self.v_ai.get()
         video = self.video
         def job():
-            moments = find_moments(video, n, L, 60, m, self._lg, None, use_ai=use_ai, progress=self._lp)
+            moments = find_moments(video, n, L, 60, m, self._lg, None, use_ai=use_ai, progress=self._lp, duration=getattr(self, "video_duration", 0))
             self._lp({"stage": "Подготавливаю превью клипов", "percent": 70, "clips_done": 0, "clips_total": len(moments)})
             frames = [get_frame(video, st + 0.4 * ln) for st, ln, _ in moments]
             return moments, frames
