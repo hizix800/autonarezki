@@ -69,6 +69,12 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt pyinstaller
 
+      - name: Stamp build version
+        shell: pwsh
+        run: |
+          "BUILD_ID = '$env:GITHUB_SHA'" | Set-Content build_info.py -Encoding ascii
+          "Build: $env:GITHUB_SHA" | Set-Content RELEASE_NOTES.txt -Encoding ascii
+
       - name: Build Windows EXE
         shell: pwsh
         run: |
@@ -171,6 +177,7 @@ jobs:
           prerelease: false
           make_latest: true
           overwrite_files: true
+          body_path: RELEASE_NOTES.txt
           files: |
             dist/Klipak-Setup.exe
             dist/package/SHA256SUMS.txt
