@@ -6,7 +6,7 @@ on:
     branches: [main]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   build:
@@ -149,17 +149,28 @@ jobs:
           '@ | Set-Content "Klipak.iss" -Encoding utf8
           & $iscc "Klipak.iss"
           if (!(Test-Path "dist/Klipak-Setup.exe")) { throw "Installer was not created" }
-          Compress-Archive -Path "$package/*", "dist/Klipak-Setup.exe" -DestinationPath "dist/Klipak-windows.zip" -Force
 
       - name: Attest executable provenance
         uses: actions/attest-build-provenance@v2
         with:
           subject-path: dist/Klipak.exe
 
-      - name: Upload Windows package
+      - name: Upload portable package
         uses: actions/upload-artifact@v4
         with:
-          name: Klipak-windows
-          path: dist/Klipak-windows.zip
+          name: Klipak-portable
+          path: dist/package/*
           if-no-files-found: error
           compression-level: 0
+
+      - name: Publish direct Windows installer
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Klipak — последняя версия
+          prerelease: false
+          make_latest: true
+          overwrite_files: true
+          files: |
+            dist/Klipak-Setup.exe
+            dist/package/SHA256SUMS.txt
