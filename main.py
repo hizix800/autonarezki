@@ -1354,7 +1354,7 @@ class App(ctk.CTk):
             return
         o = self._opts()
         video, moments = self.video, list(self.moments)
-        self.bg(lambda: render(video, moments, idxs, o, self._lg), self._render_finished)
+        self.bg(lambda: render(video, moments, idxs, o, self._lg, progress=self._lp), self._render_finished)
 
     def _render_finished(self, paths):
         # Копируем готовые клипы в папку библиотеки, чтобы они сразу появились
@@ -1380,7 +1380,10 @@ class App(ctk.CTk):
         except (OSError, ValueError) as e:
             self.log(f"Не удалось добавить клипы в «Мои видео»: {e}")
         self.log(f"Готово! Собрано роликов: {len(paths)}. В «Мои видео» добавлено: {copied}.")
-        self.progress_info.configure(text=f"Готово · {len(paths)} клипов")
+        self.bar.stop()
+        self.bar.configure(mode="determinate")
+        self.bar.set(1)
+        self.progress_info.configure(text=f"Готово · 100% · Клипов сделано: {len(paths)} · Осталось: 0:00")
         self._build_library()
         self.refresh_gallery()
 
