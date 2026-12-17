@@ -1211,16 +1211,7 @@ class App(ctk.CTk):
         self.video, self.heat = source, None
         self.log(f"Запись найдена: «{title[:70]}», {hms(video_duration)}.")
         self.log("Полный VOD не скачивается. Анализирую поток и ищу лучшие моменты...")
-        self._set_busy_for_pipeline()
         self.bg(lambda: (get_frame(source, min(1, max(0, video_duration - 1))), video_duration), self._stream_preview_ready)
-
-    def _set_busy_for_pipeline(self):
-        self._task_running = True
-        for b in self.busy_btns:
-            b.configure(state="disabled")
-        self.b_stop.configure(state="normal")
-        self.progress_info.configure(text="Анализ записи Twitch…")
-        self.bar.start()
 
     def _stream_preview_ready(self, result):
         frame, video_duration = result
