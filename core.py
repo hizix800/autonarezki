@@ -222,6 +222,40 @@ def deno_path():
 
 
 PROXY = ""
+SOURCE_HEADERS = {}
+
+
+def ffmpeg_input_args(source, seek=None):
+    args = ["-ss", str(seek)] if seek is not None else []
+    if isinstance(source, str) and source.startswith(("http://", "https://")):
+        headers = SOURCE_HEADERS.get(source) or {}
+        if headers:
+            packed = "".join(str(k) + ": " + str(v) + "\\r\\n" for k, v in headers.items())
+            args += ["-headers", packed]
+    return args + ["-i", source]
+
+
+def get_stream_source(url, max_h="720"):
+    """Получить прямой медиапоток Twitch VOD; полный файл на диск не загружается."""
+    from yt_dlp import YoutubeDL
+    try:
+        with YoutubeDL(ydl_opts(skip_download=True, format="best")) as ydl:
+            info = ydl.extract_info(url, download=False)
+        if info.get("is_live"):
+            raise RuntimeError("Поддерживаются записи Twitch (VOD), а не прямые эфиры.")
+        formats = [f for f in (info.get("formats") or []) if f.get("url") and f.get("vcodec") != "none" and f.get("acodec") != "none"]
+        limit = int(max_h)
+        limited = [f for f in formats if int(f.get("height") or 0) <= limit]
+        chosen = max(limited or formats, key=lambda f: (int(f.get("height") or 0), float(f.get("tbr") or 0))) if formats else info
+        stream_url = chosen.get("url") or info.get("url")
+        if not stream_url:
+            raise RuntimeError("Twitch не предоставил прямой медиапоток для этой записи.")
+        SOURCE_HEADERS[stream_url] = chosen.get("http_headers") or info.get("http_headers") or {}
+        return stream_url, float(info.get("duration") or 0), info.get("title") or ""
+    except Exception as ex:
+        if isinstance(ex, RuntimeError):
+            raise
+        raise RuntimeError(explain(ex))
 
 
 def ydl_opts(**extra):
@@ -315,7 +349,7 @@ def shift_heat(heat, offset):
 
 def get_frame(video, t, max_width=640):
     """Уменьшенный кадр для интерфейса; исходник для финального рендера не меняется."""
-    r = run([FFMPEG, "-v", "error", "-ss", str(t), "-i", video,
+    r = run([FFMPEG, "-v", "error", *ffmpeg_input_args(video, seek=t),
              "-frames:v", "1", "-vf", f"scale='min({int(max_width)},iw)':-2",
              "-f", "image2pipe", "-vcodec", "mjpeg", "-"], capture_output=True)
     if not r.stdout:
@@ -339,7 +373,7 @@ def _smooth(x, k):
 
 
 def audio_rms(path, sr=4000):
-    raw = run([FFMPEG, "-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"],
+    raw = run([FFMPEG, "-v", "error", *ffmpeg_input_args(path), "-vn", "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"],
               capture_output=True).stdout
     a = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768
     n = len(a) // sr
@@ -347,7 +381,7 @@ def audio_rms(path, sr=4000):
 
 
 def motion(path):
-    raw = run([FFMPEG, "-v", "error", "-i", path, "-an", "-vf", "fps=1,scale=64:36,format=gray", "-f", "rawvideo", "-"],
+    raw = run([FFMPEG, "-v", "error", *ffmpeg_input_args(path), "-an", "-vf", "fps=1,scale=64:36,format=gray", "-f", "rawvideo", "-"],
               capture_output=True).stdout
     f = np.frombuffer(raw, dtype=np.uint8)
     if f.size == 0:
@@ -512,7 +546,7 @@ def build_cmd(video, st, ln, out, bottom, o, cap=None, bottom_ss=0, subtitles=No
         video_map = "[vsub]"
     else:
         video_map = "[v]"
-    cmd = [FFMPEG, "-y", "-v", "error", "-ss", str(st), "-t", str(ln), "-i", video]
+    cmd = [FFMPEG, "-y", "-v", "error", "-t", str(ln), *ffmpeg_input_args(video, seek=st)]
     if not full_screen:
         cmd += (["-stream_loop", "-1", "-ss", f"{bottom_ss:.2f}", "-i", bottom] if bottom else
                 ["-f", "lavfi", "-i", f"color=c=0x15171c:s={CW}x{bot_h}:r=30"])
@@ -618,7 +652,7 @@ def transcribe_clip(video, start, length, log, language="auto"):
     model = _get_whisper_model(model_name)
     lang = None if language == "auto" else language
     audio_part = os.path.join(WORK, f"whisper_{int(start*1000)}_{int(length*1000)}.wav")
-    run([FFMPEG, "-y", "-v", "error", "-ss", str(start), "-t", str(length), "-i", video, "-vn", "-ac", "1", "-ar", "16000", audio_part], check=True)
+    run([FFMPEG, "-y", "-v", "error", "-t", str(length), *ffmpeg_input_args(video, seek=start), "-vn", "-ac", "1", "-ar", "16000", audio_part], check=True)
     segments, _ = model.transcribe(audio_part, language=lang, vad_filter=True, beam_size=3, word_timestamps=True)
     result = []
     for seg in segments:
