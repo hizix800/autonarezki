@@ -11,10 +11,10 @@ from core import (probe, get_stream_source, parse_t, HOME, MY, POSITIONS, OUTLIN
 import anims
 
 # Палитра Klipak: графитовая основа и розовые акценты по референсу.
-BG, SIDE, CARD, CARD2 = "#0D0E14", "#11131B", "#191B26", "#242635"
-ACC, ACC_H, TXT, MUTE = "#9B7BFF", "#8060EB", "#F7F7FC", "#A1A3B4"
-ACC2, BORDER, SUCCESS = "#9B7BFF", "#303242", "#54D6A5"
-HOT_H = "#7655D9"
+BG, SIDE, CARD, CARD2 = "#130F16", "#1B141E", "#251B29", "#332437"
+ACC, ACC_H, TXT, MUTE = "#F078B4", "#DE5599", "#FFF7FC", "#C6B4C2"
+ACC2, BORDER, SUCCESS = "#F078B4", "#503448", "#73DDB5"
+HOT_H = "#C94386"
 CAP_MODES = {"Своя для каждого клипа": "per", "Одна для всех": "all", "Нет": "none"}
 STREAM_MODES = {"Целиком": "fit", "На всю часть": "fill"}
 
@@ -198,7 +198,7 @@ class App(ctk.CTk):
         # Нажатие даёт короткую визуальную отдачу; команда вызывается один раз.
         height = kw.pop("height", 38)
         radius = kw.pop("corner_radius", 9)
-        normal = ACC2 if accent else "#18364A"
+        normal = ACC2 if accent else "#493044"
         hover = HOT_H if accent else "#245A78"
         pressed = "#C92F50" if accent else "#117FB5"
         def invoke():
@@ -268,7 +268,7 @@ class App(ctk.CTk):
         self.nav={}
         for key,glyph,label in (("search","⌕","Нарезка видео"),("design","✦","Оформление"),("bg","✧","Анимации"),("library","▤","Медиатека"),("general","⚙","Настройки")):
             btn=ctk.CTkButton(side,text=f"  {glyph}     {label}",anchor="w",height=46,corner_radius=11,
-                font=ctk.CTkFont(size=14,weight="bold"),fg_color="transparent",hover_color="#242333",
+                font=ctk.CTkFont(size=14,weight="bold"),fg_color="transparent",hover_color="#382538",
                 border_width=0,text_color="#B9BBC9",command=lambda k=key:self.show(k))
             btn.pack(fill="x",padx=11,pady=3); self.nav[key]=btn
         ctk.CTkFrame(side,height=1,fg_color="#292B38").pack(fill="x",padx=17,pady=17)
@@ -279,17 +279,16 @@ class App(ctk.CTk):
         fmt=ctk.CTkFrame(side,fg_color="#1A1C27",corner_radius=13); fmt.pack(fill="x",padx=11)
         ctk.CTkLabel(fmt,text="▯   VERTICAL VIDEO",font=self.FB,text_color=TXT).pack(anchor="w",padx=12,pady=(11,1))
         ctk.CTkLabel(fmt,text="1080 × 1920  ·  9:16",font=self.FS,text_color=ACC).pack(anchor="w",padx=12,pady=(0,11))
-        self.b_render=self.btn(side,"✂   СОБРАТЬ КЛИПЫ",self.on_render,accent=True,height=48,corner_radius=13)
-        self.b_render.pack(side="bottom",fill="x",padx=12,pady=(8,17)); self.busy_btns.append(self.b_render)
         self.btn(side,"Открыть папку  ↗",self.open_out,height=36,corner_radius=10).pack(side="bottom",fill="x",padx=12,pady=(0,4))
 
         center=ctk.CTkFrame(self,fg_color=BG,corner_radius=0)
-        center.grid(row=1,column=1,sticky="nsew"); center.grid_columnconfigure(0,weight=1); center.grid_rowconfigure(0,weight=1)
+        center.grid(row=1,column=1,sticky="nsew"); center.grid_columnconfigure(0,weight=1)
+        center.grid_rowconfigure(0,weight=0); center.grid_rowconfigure(1,weight=1)
         self.pages={}
         for key in ("search","design","bg","library","general"):
             host=ctk.CTkFrame(center,fg_color=BG,corner_radius=0)
-            host.grid(row=0,column=0,sticky="nsew",padx=20,pady=(18,8))
-            inner=ctk.CTkScrollableFrame(host,fg_color="transparent",scrollbar_button_color="#454254",scrollbar_button_hover_color=ACC,corner_radius=0)
+            host.grid(row=1,column=0,sticky="nsew",padx=20,pady=(8,8))
+            inner=ctk.CTkScrollableFrame(host,fg_color="transparent",scrollbar_button_color="#65445B",scrollbar_button_hover_color=ACC,corner_radius=0)
             inner._parent_canvas.configure(yscrollincrement=26,highlightthickness=0,bd=0)
             inner.pack(fill="both",expand=True); self.pages[key]=(host,inner)
         self._page_search(self.pages["search"][1]); self._page_design(self.pages["design"][1])
@@ -297,7 +296,7 @@ class App(ctk.CTk):
         self._page_general(self.pages["general"][1])
 
         log_panel=ctk.CTkFrame(center,fg_color="#171923",corner_radius=13,border_width=1,border_color="#2A2C39")
-        log_panel.grid(row=1,column=0,sticky="ew",padx=20,pady=(0,12))
+        log_panel.grid(row=0,column=0,sticky="ew",padx=20,pady=(12,0))
         top=ctk.CTkFrame(log_panel,fg_color="transparent"); top.pack(fill="x",padx=13,pady=(9,0))
         ctk.CTkLabel(top,text="ПРОЦЕСС",font=self.FS,text_color="#85899B").pack(side="left",padx=(0,10))
         self.bar=ctk.CTkProgressBar(top,mode="indeterminate",progress_color=ACC,fg_color="#30313F",height=7)
@@ -394,19 +393,27 @@ class App(ctk.CTk):
         ctk.CTkCheckBox(c, text="AI-анализ речи (Whisper tiny) — точнее ищет яркие реплики",
                         variable=self.v_ai, fg_color=ACC2, hover_color=HOT_H,
                         text_color=MUTE, font=self.FS).pack(anchor="w", padx=18, pady=(0, 10))
+        ctk.CTkCheckBox(c, text="Учитывать движение в кадре (медленнее)",
+                        variable=self.v_motion, fg_color=ACC, hover_color=ACC_H,
+                        text_color=MUTE, font=self.FS).pack(anchor="w", padx=18, pady=(0, 8))
         f = ctk.CTkFrame(c, fg_color="transparent")
         f.pack(fill="x", padx=18, pady=(0, 14))
         self.start = ctk.CTkEntry(f, placeholder_text="С (чч:мм:сс)", width=130, height=38, corner_radius=10, fg_color=CARD2, border_width=0)
         self.end = ctk.CTkEntry(f, placeholder_text="До", width=110, height=38, corner_radius=10, fg_color=CARD2, border_width=0)
         self.start.pack(side="left")
         self.end.pack(side="left", padx=8)
-        self.height = ctk.CTkOptionMenu(f, values=["480", "720", "1080"], width=90, height=38, fg_color=CARD2, button_color=CARD2, button_hover_color="#2e3348")
+        self.height = ctk.CTkOptionMenu(f, values=["480", "720", "1080"], width=82, height=38, fg_color=CARD2, button_color=ACC, button_hover_color=ACC_H)
         self.height.set("720")
-        self.height.pack(side="left")
+        self.height.pack(side="left", padx=(0, 10))
+        ctk.CTkLabel(f, text="Клипов:", font=self.FS, text_color=MUTE).pack(side="left", padx=(0, 5))
+        self.n_clips = ctk.CTkOptionMenu(f, values=[str(i) for i in (1, 2, 3, 4, 5, 6, 8, 10, 15, 20)], width=66, height=38, fg_color=CARD2, button_color=ACC, button_hover_color=ACC_H)
+        self.n_clips.set("5")
+        self.n_clips.pack(side="left")
+        self.sec = tk.StringVar(value="45")
         self.b_dl = self.btn(f, "Найти и смонтировать", self.on_download, accent=True)
         self.b_dl.pack(side="right")
         self.busy_btns.append(self.b_dl)
-        self.btn(f, "📁 Свой файл", self.on_open_file, width=120).pack(side="right", padx=8)
+        self.btn(f, "📁 Свой файл", self.on_open_file, width=112).pack(side="right", padx=8)
 
         c2 = self.card(p, "2. Где на стриме вебка")
         ctk.CTkLabel(c2, text="Потяни мышкой рамку вокруг вебки на кадре.", font=self.FS, text_color=MUTE).pack(anchor="w", padx=18)
@@ -427,30 +434,6 @@ class App(ctk.CTk):
         self.switch_row(c2, "Размывать выбранную область рекламы", self.v_blur_ads, self._changed)
         self.switch_row(c2, "Заглушать мат в речи", self.v_censor_profanity, self._changed)
 
-        c3 = self.card(p, "3. Лучшие моменты")
-        f = ctk.CTkFrame(c3, fg_color="transparent")
-        f.pack(fill="x", padx=18, pady=(0, 6))
-        ctk.CTkLabel(f, text="Сколько", font=self.F, text_color=MUTE).pack(side="left")
-        self.n_clips = ctk.CTkOptionMenu(f, values=[str(i) for i in (1, 2, 3, 4, 5, 6, 8, 10, 15, 20)], width=70, height=34, fg_color=CARD2, button_color=CARD2)
-        self.n_clips.set("5")
-        self.n_clips.pack(side="left", padx=(8, 18))
-        ctk.CTkLabel(f, text="Длина, с", font=self.F, text_color=MUTE).pack(side="left")
-        self.sec = ctk.CTkSegmentedButton(f, values=["20", "30", "45", "60", "90"], selected_color=ACC2, selected_hover_color=HOT_H, unselected_color="#18364A", fg_color=CARD2)
-        self.sec.set("45")
-        self.sec.pack(side="left", padx=8)
-        ctk.CTkCheckBox(c3, text="Учитывать движение в кадре (медленнее)", variable=self.v_motion, fg_color=ACC, hover_color=ACC_H, font=self.F).pack(anchor="w", padx=18, pady=4)
-        self.switch_row(c3, "Автоматически распознать и добавить субтитры", self.v_auto_subs, self._changed)
-        lf = ctk.CTkFrame(c3, fg_color="transparent")
-        lf.pack(anchor="w", padx=18, pady=(0, 8))
-        ctk.CTkLabel(lf, text="Язык речи:", font=self.FS, text_color=MUTE).pack(side="left", padx=(0, 8))
-        ctk.CTkOptionMenu(lf, variable=self.v_sub_lang, values=["Авто", "Русский", "English"], width=130, fg_color=CARD2, button_color=CARD2).pack(side="left")
-        self.b_find = self.btn(c3, "Найти лучшие моменты", self.on_find, accent=True)
-        self.b_find.pack(anchor="w", padx=18, pady=(6, 10))
-        self.busy_btns.append(self.b_find)
-        self.mlist = ctk.CTkFrame(c3, fg_color="transparent")
-        self.mlist.pack(fill="x", padx=14, pady=(0, 12))
-        self.mempty = ctk.CTkLabel(self.mlist, text="Моменты появятся здесь после поиска.", font=self.FS, text_color=MUTE)
-        self.mempty.pack(pady=10)
 
 
     # ---------- страница: оформление
