@@ -29,6 +29,8 @@ class App(ctk.CTk):
         self.q = queue.Queue()
         self._progress_lock = threading.Lock()
         self._latest_progress = None
+        self._progress_started = None
+        self._progress_last_percent = 0.0
         self._preview_request = 0
         self._preview_busy = False
         self._preview_pending = None
@@ -1097,17 +1099,17 @@ class App(ctk.CTk):
             self.progress_info.configure(text="Загрузка завершена · Обработка и объединение видео…")
             return
         percent = data.get("percent")
+        if percent is None:
+            return
+        percent = max(0.0, min(100.0, float(percent)))
         self.bar.configure(mode="determinate")
-        if percent is not None:
-            self.bar.set(max(0.0, min(1.0, float(percent) / 100.0)))
-            pct_text = f"{percent:.1f}%"
-        else:
-            pct_text = "Процент неизвестен"
-        downloaded = self._human_bytes(data.get("downloaded"))
-        total = self._human_bytes(data.get("total")) if data.get("total") else "размер неизвестен"
-        speed = self._human_bytes(data.get("speed")) + "/с" if data.get("speed") else "—"
-        eta = self._human_time(data.get("eta"))
-        self.progress_info.configure(text=f"Скачано: {downloaded} / {total}  ·  {pct_text}  ·  {speed}  ·  Осталось: {eta}")
+        self.bar.set(percent / 100.0)
+        self._progress_last_percent = percent
+        elapsed = max(0, __import__("time").monotonic() - (self._progress_started or __import__("time").monotonic()))
+        eta = self._human_time(elapsed * (100.0 - percent) / percent) if percent >= 1 else "считаю…"
+        done, total = int(data.get("clips_done") or 0), int(data.get("clips_total") or 0)
+        stage = data.get("stage") or "Обработка"
+        self.progress_info.configure(text=f"{stage}  ·  {percent:.0f}%  ·  Готово клипов: {done}/{total}  ·  Осталось ~{eta}")
 
     def on_cancel(self):
         core.CANCEL.set()
@@ -1123,9 +1125,11 @@ class App(ctk.CTk):
         self.b_stop.configure(state="normal")
         for b in self.busy_btns:
             b.configure(state="disabled")
-        self.bar.configure(mode="indeterminate")
-        self.bar.start()
-        self.progress_info.configure(text="Подготовка загрузки…")
+        self._progress_started = __import__("time").monotonic()
+        self._progress_last_percent = 0.0
+        self.bar.configure(mode="determinate")
+        self.bar.set(0)
+        self.progress_info.configure(text="Подготовка…  ·  0%  ·  Готово клипов: 0")
 
         def work():
             try:
@@ -1204,6 +1208,7 @@ class App(ctk.CTk):
             return
         height = self.height.get()
         self.log("Проверяю запись Twitch...")
+        self._lp({"stage": "Получаю запись Twitch", "percent": 2, "clips_done": 0, "clips_total": int(self.n_clips.get())})
         self.bg(lambda: get_stream_source(url, height), self._stream_ready)
 
     def _stream_ready(self, result):
@@ -1211,6 +1216,7 @@ class App(ctk.CTk):
         self.video, self.heat = source, None
         self.log(f"Запись найдена: «{title[:70]}», {hms(video_duration)}.")
         self.log("Полный VOD не скачивается. Анализирую поток и ищу лучшие моменты...")
+        self._lp({"stage": "Подготовка потока", "percent": 5, "clips_done": 0, "clips_total": int(self.n_clips.get())})
         self.bg(lambda: (get_frame(source, min(1, max(0, video_duration - 1))), video_duration), self._stream_preview_ready)
 
     def _stream_preview_ready(self, result):
@@ -1223,7 +1229,8 @@ class App(ctk.CTk):
         n, L, m, use_ai = int(self.n_clips.get()), int(self.sec.get()), self.v_motion.get(), self.v_ai.get()
         video = self.video
         def job():
-            moments = find_moments(video, n, L, 60, m, self._lg, None, use_ai=use_ai)
+            moments = find_moments(video, n, L, 60, m, self._lg, None, use_ai=use_ai, progress=self._lp)
+            self._lp({"stage": "Подготавливаю превью клипов", "percent": 70, "clips_done": 0, "clips_total": len(moments)})
             frames = [get_frame(video, st + 0.4 * ln) for st, ln, _ in moments]
             return moments, frames
         self.bg(job, self._auto_found)
@@ -1237,7 +1244,7 @@ class App(ctk.CTk):
         options = self._opts()
         source, moments = self.video, list(self.moments)
         self.log(f"Найдено {len(idxs)} моментов. Автоматически монтирую клипы...")
-        self.bg(lambda: render(source, moments, idxs, options, self._lg), self._render_finished)
+        self.bg(lambda: render(source, moments, idxs, options, self._lg, progress=self._lp), self._render_finished)
     def on_open_file(self):
         p = filedialog.askopenfilename(title="Выбери видео", filetypes=[("Видео", "*.mp4 *.mkv *.mov *.webm *.avi *.ts"), ("Все файлы", "*.*")])
         if p:
