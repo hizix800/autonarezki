@@ -776,11 +776,34 @@ def render(video, moments, idxs, o, log, progress=None):
             raise RuntimeError("Создание роликов остановлено.")
         log(f"Собираю ролик {k+1}: с {hms(st)} ...")
         ad_rect = o.get("ad_blur_rect") if o.get("blur_ads") else None
-        r = run(build_cmd(video, st, ln, out, bottom, o, cap, ss, srt, mute_intervals=mute_intervals, ad_blur=ad_rect), capture_output=True, text=True, errors="replace")
+        cmd = build_cmd(video, st, ln, out, bottom, o, cap, ss, srt, mute_intervals=mute_intervals, ad_blur=ad_rect)
+        # FFmpeg отдаёт время обработки, чтобы полоса двигалась внутри каждого клипа.
+        cmd[-1:-1] = ["-progress", "pipe:1", "-nostats"]
+        proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                text=True, bufsize=1, creationflags=NOWIN)
+        clip_pct = 0.0
+        while True:
+            if CANCEL.is_set():
+                proc.kill()
+                proc.wait()
+                raise RuntimeError("Создание роликов остановлено.")
+            line = proc.stdout.readline()
+            if not line:
+                break
+            if line.startswith("out_time_ms="):
+                try:
+                    clip_pct = max(clip_pct, min(100.0, float(line.split("=", 1)[1]) / max(1.0, ln * 1000000.0) * 100.0))
+                    if progress:
+                        overall = 72 + ((pos + clip_pct / 100.0) / max(1, total)) * 28
+                        progress({"stage": f"Монтаж клипа {pos + 1} из {total}", "percent": overall,
+                                  "clips_done": len(done), "clips_total": total})
+                except (ValueError, ZeroDivisionError):
+                    pass
+        code = proc.wait()
         if CANCEL.is_set():
             raise RuntimeError("Создание роликов остановлено.")
-        if r.returncode:
-            log("Ошибка сборки: " + r.stderr[-400:])
+        if code:
+            log(f"Ошибка сборки клипа {k+1}: FFmpeg завершился с кодом {code}.")
         else:
             done.append(out)
             log("  готово: " + out)
