@@ -104,7 +104,6 @@ jobs:
           antivirus detection. The checksum confirms file integrity, not that
           the file is malware-free.
           '@ | Set-Content "$package/READ-ME-FIRST.txt" -Encoding utf8
-          Compress-Archive -Path "$package/*", "dist/Klipak-Setup.exe" -DestinationPath "dist/Klipak-windows.zip" -Force
           "SHA256: $hash" | Write-Output
 
       - name: Build Windows installer
@@ -150,6 +149,7 @@ jobs:
           '@ | Set-Content "Klipak.iss" -Encoding utf8
           & $iscc "Klipak.iss"
           if (!(Test-Path "dist/Klipak-Setup.exe")) { throw "Installer was not created" }
+          Compress-Archive -Path "$package/*", "dist/Klipak-Setup.exe" -DestinationPath "dist/Klipak-windows.zip" -Force
 
       - name: Attest executable provenance
         uses: actions/attest-build-provenance@v2
