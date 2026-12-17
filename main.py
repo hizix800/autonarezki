@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """Нарезки со стримов: интерфейс."""
-import os, sys, json, queue, threading, subprocess, shutil
+import os, sys, json, queue, threading, subprocess, shutil, urllib.request, hashlib, tempfile, re
 import tkinter as tk
 from tkinter import filedialog, messagebox
 import customtkinter as ctk
@@ -9,6 +9,12 @@ import core
 from core import (probe, get_stream_source, parse_t, HOME, MY, POSITIONS, OUTLINES, FONTS, hms, duration, download, get_frame, find_moments, render,
                   make_preview, compose_preview, download_library, library)
 import anims
+try:
+    from build_info import BUILD_ID
+except Exception:
+    BUILD_ID = "development"
+
+GITHUB_RELEASE_API = "https://api.github.com/repos/hizix800/autonarezki/releases/tags/latest"
 
 # Палитра Klipak: графитовая основа и розовые акценты по референсу.
 BG, SIDE, CARD, CARD2 = "#130F16", "#1B141E", "#251B29", "#332437"
@@ -56,6 +62,9 @@ class App(ctk.CTk):
         self.gallery_images = []
         self.gallery_sort = tk.StringVar(value="Лучшие сверху")
         self._task_running = False
+        self._update_info = None
+        self._update_checking = False
+        self._update_window = None
         self._frame_request = 0
         self._library_request = 0
         self._gallery_building = False
@@ -77,6 +86,7 @@ class App(ctk.CTk):
         self.log("Вставь ссылку на запись Twitch — Klipak найдёт и смонтирует клипы без загрузки полного VOD.")
         self.show("search")
         self.after(150, self.update_preview)
+        self.after(2200, self.check_for_updates)
         self.after(100, self._pump)
         self.protocol("WM_DELETE_WINDOW", self.on_close)
         threading.Thread(target=core.kill_orphans, daemon=True).start()
@@ -262,6 +272,9 @@ class App(ctk.CTk):
         ctk.CTkLabel(header,text="VIDEO WORKSPACE",font=self.FS,text_color=MUTE).pack(side="left")
         ctk.CTkLabel(header,text="●  СТУДИЯ ГОТОВА",font=self.FS,text_color=SUCCESS).pack(side="right",padx=(8,22))
         self.btn(header,"Настройки  ⚙",lambda:self.show("general"),width=128,height=36).pack(side="right",padx=10)
+        self.update_btn = self.btn(header, "Проверить обновления", self.on_update_button,
+                                   width=174, height=36, corner_radius=18)
+        self.update_btn.pack(side="right", padx=6)
 
         side=ctk.CTkFrame(self,width=218,corner_radius=0,fg_color="#11131B")
         side.grid(row=1,column=0,sticky="nsew"); side.grid_propagate(False)
@@ -367,6 +380,176 @@ class App(ctk.CTk):
             pass
         self.url.insert("insert", mapped)
         return "break"
+
+    def on_update_button(self):
+        if self._update_info:
+            self.download_and_install_update()
+        else:
+            self.check_for_updates(force=True)
+
+    def check_for_updates(self, force=False):
+        if self._update_checking:
+            return
+        self._update_checking = True
+        if hasattr(self, "update_btn"):
+            self.update_btn.configure(text="Проверяю…", state="disabled")
+
+        def worker():
+            try:
+                request = urllib.request.Request(
+                    GITHUB_RELEASE_API,
+                    headers={"Accept": "application/vnd.github+json",
+                             "User-Agent": "Klipak-Updater"})
+                with urllib.request.urlopen(request, timeout=15) as response:
+                    release = json.loads(response.read().decode("utf-8"))
+                body = release.get("body") or ""
+                match = re.search(r"Build:\s*([0-9a-f]{40})", body, re.I)
+                latest_build = match.group(1).lower() if match else None
+                assets = release.get("assets") or []
+                installer = next((a for a in assets if a.get("name") == "Klipak-Setup.exe"), None)
+                if not installer:
+                    raise RuntimeError("В последнем релизе не найден установщик.")
+                if not latest_build:
+                    raise RuntimeError("В релизе отсутствует номер сборки.")
+                available = latest_build != str(BUILD_ID).lower()
+                info = {"build": latest_build, "asset": installer,
+                        "version": release.get("name") or "Новая версия"}
+                self.q.put(("callback", lambda a=available, i=info: self._update_check_finished(a, i)))
+            except Exception as exc:
+                self.q.put(("callback", lambda e=str(exc): self._update_check_failed(e)))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _update_check_finished(self, available, info):
+        self._update_checking = False
+        self._update_info = info if available else None
+        if not hasattr(self, "update_btn") or not self.update_btn.winfo_exists():
+            return
+        if available:
+            self.update_btn.configure(text="↓  Обновить Klipak", state="normal",
+                                      fg_color=ACC, hover_color=ACC_H)
+            self.log("Доступна новая версия Klipak. Нажми «Обновить Klipak» вверху.")
+        else:
+            self.update_btn.configure(text="✓  Последняя версия", state="normal",
+                                      fg_color="#302633", hover_color="#403342")
+            self.log("Klipak обновлён до последней доступной версии.")
+
+    def _update_check_failed(self, error):
+        self._update_checking = False
+        if hasattr(self, "update_btn") and self.update_btn.winfo_exists():
+            self.update_btn.configure(text="Повторить проверку", state="normal")
+        self.log("Не удалось проверить обновления: " + error)
+
+    def download_and_install_update(self):
+        info = self._update_info
+        if not info or self._task_running:
+            if self._task_running:
+                messagebox.showinfo("Обновление", "Сначала дождись завершения текущей обработки видео.")
+            return
+        asset = info["asset"]
+        digest = (asset.get("digest") or "").lower()
+        if not digest.startswith("sha256:"):
+            messagebox.showerror("Обновление", "GitHub не предоставил контрольную сумму установщика. Обновление отменено.")
+            return
+
+        win = ctk.CTkToplevel(self)
+        self._update_window = win
+        win.title("Обновление Klipak")
+        win.geometry("430x170")
+        win.resizable(False, False)
+        win.configure(fg_color=BG)
+        win.transient(self)
+        ctk.CTkLabel(win, text="Установка обновления", font=self.FT,
+                     text_color=TXT).pack(anchor="w", padx=22, pady=(20, 6))
+        status = ctk.CTkLabel(win, text="Скачиваю новую версию…", font=self.F,
+                              text_color=MUTE)
+        status.pack(anchor="w", padx=22, pady=(0, 12))
+        bar = ctk.CTkProgressBar(win, progress_color=ACC, fg_color=CARD2, height=9)
+        bar.pack(fill="x", padx=22)
+        bar.set(0)
+        self.update_btn.configure(text="Скачивание…", state="disabled")
+
+        def worker():
+            temp_dir = tempfile.mkdtemp(prefix="klipak-update-")
+            installer_path = os.path.join(temp_dir, "Klipak-Setup.exe")
+            try:
+                url = asset.get("browser_download_url")
+                if not url:
+                    raise RuntimeError("Нет ссылки на установщик.")
+                req = urllib.request.Request(url, headers={"User-Agent": "Klipak-Updater"})
+                hasher = hashlib.sha256()
+                downloaded = 0
+                total = int(asset.get("size") or 0)
+                with urllib.request.urlopen(req, timeout=60) as response, open(installer_path, "wb") as out:
+                    while True:
+                        chunk = response.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        out.write(chunk)
+                        hasher.update(chunk)
+                        downloaded += len(chunk)
+                        percent = downloaded / total if total else 0
+                        self.q.put(("callback", lambda p=percent, n=downloaded, t=total:
+                                    self._update_download_progress(bar, status, p, n, t)))
+                if hasher.hexdigest().lower() != digest.split(":", 1)[1]:
+                    raise RuntimeError("Контрольная сумма установщика не совпала. Файл удалён.")
+                self.q.put(("callback", lambda p=installer_path: self._launch_update_installer(p)))
+            except Exception as exc:
+                try:
+                    shutil.rmtree(temp_dir, ignore_errors=True)
+                except Exception:
+                    pass
+                self.q.put(("callback", lambda e=str(exc): self._update_download_failed(e)))
+        threading.Thread(target=worker, daemon=True).start()
+
+    def _update_download_progress(self, bar, status, percent, downloaded, total):
+        if not status.winfo_exists():
+            return
+        bar.set(max(0.0, min(1.0, percent)))
+        if total:
+            status.configure(text=f"Скачано {downloaded // (1024*1024)} из {total // (1024*1024)} МБ · {percent*100:.0f}%")
+        else:
+            status.configure(text=f"Скачано {downloaded // (1024*1024)} МБ")
+
+    def _update_download_failed(self, error):
+        if self._update_window and self._update_window.winfo_exists():
+            self._update_window.destroy()
+        if hasattr(self, "update_btn") and self.update_btn.winfo_exists():
+            self.update_btn.configure(text="Повторить обновление", state="normal")
+        messagebox.showerror("Не удалось обновить Klipak", error)
+
+    def _launch_update_installer(self, installer_path):
+        if not os.path.isfile(installer_path):
+            self._update_download_failed("Установщик не найден после скачивания.")
+            return
+        if not sys.platform.startswith("win") or not getattr(sys, "frozen", False):
+            messagebox.showinfo("Обновление скачано",
+                                "Установщик скачан и проверен. Запусти его вручную для обновления.")
+            if self._update_window and self._update_window.winfo_exists():
+                self._update_window.destroy()
+            return
+        app_exe = os.path.abspath(sys.executable)
+        batch_path = os.path.join(os.path.dirname(installer_path), "update-and-restart.cmd")
+        script = (
+            "@echo off\r\n"
+            "setlocal\r\n"
+            "set \"INSTALLER=" + installer_path + "\"\r\n"
+            "set \"APP=" + app_exe + "\"\r\n"
+            "timeout /t 2 /nobreak >nul\r\n"
+            "\"%INSTALLER%\" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CLOSEAPPLICATIONS\r\n"
+            "if exist \"%APP%\" start \"\" \"%APP%\"\r\n"
+            "exit /b\r\n"
+        )
+        try:
+            with open(batch_path, "w", encoding="utf-8") as file:
+                file.write(script)
+            flags = getattr(subprocess, "CREATE_NEW_CONSOLE", 0x00000010) | getattr(subprocess, "DETACHED_PROCESS", 0x00000008)
+            subprocess.Popen(["cmd.exe", "/c", batch_path], creationflags=flags,
+                             close_fds=True)
+            self._save_settings()
+            self.destroy()
+            os._exit(0)
+        except Exception as exc:
+            self._update_download_failed(str(exc))
 
     def show(self, key):
         # Тяжёлые галереи не создаём при запуске: скрытые карточки всё равно
