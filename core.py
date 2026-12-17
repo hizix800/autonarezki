@@ -230,7 +230,7 @@ def ffmpeg_input_args(source, seek=None):
     if isinstance(source, str) and source.startswith(("http://", "https://")):
         headers = SOURCE_HEADERS.get(source) or {}
         if headers:
-            packed = "".join(str(k) + ": " + str(v) + "\\r\\n" for k, v in headers.items())
+            packed = "".join(str(k) + ": " + str(v) + "\r\n" for k, v in headers.items())
             args += ["-headers", packed]
     return args + ["-i", source]
 
