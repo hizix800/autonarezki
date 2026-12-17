@@ -372,17 +372,67 @@ def _smooth(x, k):
     return np.convolve(x, np.ones(k, dtype=np.float32) / k, mode="same")
 
 
-def audio_rms(path, sr=4000):
-    raw = run([FFMPEG, "-v", "error", *ffmpeg_input_args(path), "-vn", "-ac", "1", "-ar", str(sr), "-f", "s16le", "-"],
-              capture_output=True).stdout
+def _ffmpeg_raw_with_progress(cmd, progress, stage, start_percent, span_percent, duration):
+    """Читает raw-данные FFmpeg и параллельно отслеживает его out_time_ms."""
+    proc = subprocess.Popen(cmd + ["-progress", "pipe:2", "-nostats"],
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                            creationflags=NOWIN)
+    latest = [0.0]
+    def read_progress():
+        try:
+            for raw_line in iter(proc.stderr.readline, b""):
+                line = raw_line.decode("utf-8", "replace").strip()
+                if line.startswith("out_time_ms=") and progress and duration > 0:
+                    try:
+                        seconds = int(line.split("=", 1)[1]) / 1_000_000
+                        ratio = min(1.0, max(0.0, seconds / duration))
+                        latest[0] = ratio
+                        progress({"stage": stage, "percent": start_percent + span_percent * ratio,
+                                  "clips_done": 0, "clips_total": 0})
+                    except (ValueError, TypeError):
+                        pass
+        except Exception:
+            pass
+    reader = threading.Thread(target=read_progress, daemon=True)
+    reader.start()
+    chunks = []
+    try:
+        while True:
+            if CANCEL.is_set():
+                proc.kill()
+                raise RuntimeError("Анализ остановлен.")
+            chunk = proc.stdout.read(1024 * 1024)
+            if not chunk:
+                break
+            chunks.append(chunk)
+        code = proc.wait()
+        reader.join(timeout=2)
+        if code:
+            raise RuntimeError("FFmpeg не смог проанализировать поток.")
+        if progress:
+            progress({"stage": stage, "percent": start_percent + span_percent,
+                      "clips_done": 0, "clips_total": 0})
+        return b"".join(chunks)
+    finally:
+        if proc.poll() is None:
+            proc.kill()
+
+
+def audio_rms(path, sr=4000, progress=None, duration=0):
+    raw = _ffmpeg_raw_with_progress(
+        [FFMPEG, "-v", "error", *ffmpeg_input_args(path), "-vn", "-ac", "1",
+         "-ar", str(sr), "-f", "s16le", "-"],
+        progress, "Анализ звука", 8, 24, duration)
     a = np.frombuffer(raw, dtype=np.int16).astype(np.float32) / 32768
     n = len(a) // sr
     return np.sqrt((a[:n * sr].reshape(n, sr) ** 2).mean(1))
 
 
-def motion(path):
-    raw = run([FFMPEG, "-v", "error", *ffmpeg_input_args(path), "-an", "-vf", "fps=1,scale=64:36,format=gray", "-f", "rawvideo", "-"],
-              capture_output=True).stdout
+def motion(path, progress=None, duration=0):
+    raw = _ffmpeg_raw_with_progress(
+        [FFMPEG, "-v", "error", *ffmpeg_input_args(path), "-an",
+         "-vf", "fps=1,scale=64:36,format=gray", "-f", "rawvideo", "-"],
+        progress, "Анализ движения", 32, 26, duration)
     f = np.frombuffer(raw, dtype=np.uint8)
     if f.size == 0:
         return np.zeros(0, dtype=np.float32)
@@ -448,10 +498,10 @@ def _whisper_highlight_signal(video, log):
     return signal
 
 
-def find_moments(video, clips, L, gap, use_motion, log, heat=None, use_ai=False, progress=None):
+def find_moments(video, clips, L, gap, use_motion, log, heat=None, use_ai=False, progress=None, duration=0):
     if progress: progress({"stage": "Анализ звука", "percent": 8, "clips_done": 0, "clips_total": clips})
     log("Анализирую звук...")
-    rms = audio_rms(video)
+    rms = audio_rms(video, progress=progress, duration=duration)
     if progress: progress({"stage": "Оценка звуковых пиков", "percent": 32, "clips_done": 0, "clips_total": clips})
     if len(rms) == 0:
         raise RuntimeError("В видео не найдена аудиодорожка. Для автоматического поиска моментов нужен звук.")
@@ -461,7 +511,7 @@ def find_moments(video, clips, L, gap, use_motion, log, heat=None, use_ai=False,
     score = score + 0.25 * _z(np.maximum(0, a - np.percentile(a, 60)))
     if use_motion:
         log("Анализирую движение (долго на длинных записях)...")
-        m = motion(video)
+        m = motion(video, progress=progress, duration=duration)
         if progress: progress({"stage": "Анализ движения", "percent": 58, "clips_done": 0, "clips_total": clips})
         if len(m):
             n = min(len(score), len(m))
