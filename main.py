@@ -185,7 +185,7 @@ class App(ctk.CTk):
 
     # ---------- каркас
     def card(self, parent, title=None, pad=(0, 14)):
-        f = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=17,
+        f = ctk.CTkFrame(parent, fg_color=CARD, corner_radius=20,
                          border_width=1, border_color=BORDER)
         f.pack(fill="x", pady=pad)
         if title:
@@ -194,25 +194,26 @@ class App(ctk.CTk):
         return f
 
     def btn(self, parent, text, cmd, accent=False, **kw):
-        # Единый стиль кнопок: красная основная команда, голубые обычные действия.
-        # Нажатие даёт короткую визуальную отдачу; команда вызывается один раз.
-        height = kw.pop("height", 38)
-        radius = kw.pop("corner_radius", 9)
-        normal = ACC2 if accent else "#493044"
-        hover = HOT_H if accent else "#245A78"
-        pressed = "#C92F50" if accent else "#117FB5"
+        # Apple-inspired: спокойные capsule-кнопки, ясная иерархия,
+        # без резких обводок и случайных синих оттенков.
+        height = kw.pop("height", 40)
+        radius = kw.pop("corner_radius", 14)
+        normal = ACC if accent else "#302633"
+        hover = "#F58BC0" if accent else "#403342"
+        pressed = "#D95798" if accent else "#514253"
+        border = "#F58BC0" if accent else "#493A4B"
         def invoke():
             try:
                 b.configure(fg_color=pressed)
-                self.after(110, lambda: b.configure(fg_color=normal) if b.winfo_exists() else None)
+                self.after(100, lambda: b.configure(fg_color=normal) if b.winfo_exists() else None)
             except Exception:
                 pass
             if cmd:
                 cmd()
         b = ctk.CTkButton(parent, text=text, command=invoke, corner_radius=radius,
                           height=height, font=self.FB if accent else self.F,
-                          fg_color=normal, hover_color=hover, text_color="white",
-                          border_width=1, border_color=HOT_H if accent else "#286184",
+                          fg_color=normal, hover_color=hover, text_color="#FFFFFF" if accent else TXT,
+                          border_width=0 if accent else 1, border_color=border,
                           **kw)
         return b
 
@@ -252,7 +253,7 @@ class App(ctk.CTk):
         header.grid(row=0,column=0,columnspan=3,sticky="ew")
         header.grid_propagate(False)
         brand=ctk.CTkFrame(header,fg_color="transparent"); brand.pack(side="left",padx=22)
-        ctk.CTkLabel(brand,text="K",width=38,height=38,corner_radius=12,fg_color=ACC,
+        ctk.CTkLabel(brand,text="K",width=38,height=38,corner_radius=14,fg_color=ACC,
                      text_color="white",font=ctk.CTkFont(size=22,weight="bold")).pack(side="left")
         names=ctk.CTkFrame(brand,fg_color="transparent"); names.pack(side="left",padx=11)
         ctk.CTkLabel(names,text="KLIPAK",font=ctk.CTkFont(size=19,weight="bold"),text_color=TXT).pack(anchor="w")
@@ -268,8 +269,8 @@ class App(ctk.CTk):
         self.nav={}
         for key,glyph,label in (("search","⌕","Нарезка видео"),("design","✦","Оформление"),("bg","✧","Анимации"),("library","▤","Медиатека"),("general","⚙","Настройки")):
             btn=ctk.CTkButton(side,text=f"  {glyph}     {label}",anchor="w",height=46,corner_radius=11,
-                font=ctk.CTkFont(size=14,weight="bold"),fg_color="transparent",hover_color="#382538",
-                border_width=0,text_color="#B9BBC9",command=lambda k=key:self.show(k))
+                font=ctk.CTkFont(size=14,weight="bold"),fg_color="transparent",hover_color="#302432",
+                border_width=0,text_color="#D8CBD5",command=lambda k=key:self.show(k))
             btn.pack(fill="x",padx=11,pady=3); self.nav[key]=btn
         ctk.CTkFrame(side,height=1,fg_color="#292B38").pack(fill="x",padx=17,pady=17)
         ctk.CTkLabel(side,text="БЫСТРЫЙ ДОСТУП",font=self.FS,text_color="#777D91").pack(anchor="w",padx=18,pady=(0,8))
@@ -295,14 +296,14 @@ class App(ctk.CTk):
         self._page_bg(self.pages["bg"][1]); self._page_library(self.pages["library"][1])
         self._page_general(self.pages["general"][1])
 
-        log_panel=ctk.CTkFrame(center,fg_color="#171923",corner_radius=13,border_width=1,border_color="#2A2C39")
+        log_panel=ctk.CTkFrame(center,fg_color="#171923",corner_radius=18,border_width=1,border_color=BORDER)
         log_panel.grid(row=0,column=0,sticky="ew",padx=20,pady=(12,0))
         top=ctk.CTkFrame(log_panel,fg_color="transparent"); top.pack(fill="x",padx=13,pady=(9,0))
         ctk.CTkLabel(top,text="ПРОЦЕСС",font=self.FS,text_color="#85899B").pack(side="left",padx=(0,10))
         self.bar=ctk.CTkProgressBar(top,mode="indeterminate",progress_color=ACC,fg_color="#30313F",height=7)
         self.bar.pack(side="left",fill="x",expand=True,padx=(0,10)); self.bar.set(0)
         self.b_stop=ctk.CTkButton(top,text="■ Стоп",width=76,height=28,corner_radius=8,font=self.FS,
-            fg_color="#292B38",hover_color=HOT_H,border_width=0,text_color=TXT,state="disabled",command=self.on_cancel)
+            fg_color="#302633",hover_color="#514253",border_width=0,text_color=TXT,state="disabled",command=self.on_cancel)
         self.b_stop.pack(side="right")
         self.progress_info=ctk.CTkLabel(log_panel,text="Ожидание операции…",font=self.FS,text_color=MUTE,anchor="w")
         self.progress_info.pack(fill="x",padx=13,pady=(5,0))
