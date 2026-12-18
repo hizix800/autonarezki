@@ -553,47 +553,66 @@ class App(ctk.CTk):
 
     # ---------- страница: поиск
     def _page_search(self, p):
-        c = self.card(p, "1. Видео или стрим по ссылке")
-        self.url = ctk.CTkEntry(c, placeholder_text="Ссылка на запись Twitch (VOD)", height=42, corner_radius=12, fg_color=CARD2, border_width=0)
-        self.url.pack(fill="x", padx=18, pady=(0, 8))
+        c = self.card(p, "Ссылка на запись Twitch / Kick")
+        self.url = ctk.CTkEntry(c, placeholder_text="Вставь ссылку на запись стрима (VOD)…",
+            height=44, corner_radius=12, fg_color=CARD2, border_width=0)
+        self.url.pack(fill="x", padx=16, pady=(0, 10))
         self.url.bind("<KeyPress>", self._url_keyboard_layout)
-        ctk.CTkCheckBox(c, text="AI-анализ речи (Whisper tiny) — точнее ищет яркие реплики",
-                        variable=self.v_ai, fg_color=ACC2, hover_color=HOT_H,
-                        text_color=MUTE, font=self.FS).pack(anchor="w", padx=18, pady=(0, 10))
-        ctk.CTkCheckBox(c, text="Учитывать движение в кадре (медленнее)",
-                        variable=self.v_motion, fg_color=ACC, hover_color=ACC_H,
-                        text_color=MUTE, font=self.FS).pack(anchor="w", padx=18, pady=(0, 8))
-        f = ctk.CTkFrame(c, fg_color="transparent")
-        f.pack(fill="x", padx=18, pady=(0, 14))
-        self.start = ctk.CTkEntry(f, placeholder_text="С (чч:мм:сс)", width=130, height=38, corner_radius=10, fg_color=CARD2, border_width=0)
-        self.end = ctk.CTkEntry(f, placeholder_text="До", width=110, height=38, corner_radius=10, fg_color=CARD2, border_width=0)
-        self.start.pack(side="left")
-        self.end.pack(side="left", padx=8)
-        self.b_dl = self.btn(f, "Найти и смонтировать", self.on_download, accent=True)
-        self.b_dl.pack(side="right")
-        self.busy_btns.append(self.b_dl)
-        self.btn(f, "📁 Свой файл", self.on_open_file, width=112).pack(side="right", padx=8)
 
-        c2 = self.card(p, "2. Где на стриме вебка")
-        ctk.CTkLabel(c2, text="Потяни мышкой рамку вокруг вебки на кадре.", font=self.FS, text_color=MUTE).pack(anchor="w", padx=18)
+        options = ctk.CTkFrame(c, fg_color="transparent")
+        options.pack(fill="x", padx=16, pady=(0, 9))
+        ctk.CTkLabel(options, text="Качество", font=self.FS, text_color=MUTE).pack(side="left")
+        self.height = ctk.CTkOptionMenu(options, values=["480", "720", "1080"], width=82,
+            height=34, fg_color=CARD2, button_color=ACC, button_hover_color=ACC_H)
+        self.height.set("720"); self.height.pack(side="left", padx=(7, 15))
+        ctk.CTkLabel(options, text="Клипов", font=self.FS, text_color=MUTE).pack(side="left")
+        self.n_clips = ctk.CTkOptionMenu(options, values=[str(i) for i in (1, 2, 3, 4, 5, 6, 8, 10, 15, 20)],
+            width=66, height=34, fg_color=CARD2, button_color=ACC, button_hover_color=ACC_H)
+        self.n_clips.set("10"); self.n_clips.pack(side="left", padx=(7, 15))
+        ctk.CTkLabel(options, text="Длина", font=self.FS, text_color=MUTE).pack(side="left")
+        self.sec = tk.StringVar(value="30")
+        self.clip_length = ctk.CTkOptionMenu(options, values=["10", "15", "20", "25", "30", "45", "60"],
+            width=70, height=34, variable=self.sec, fg_color=CARD2, button_color=ACC, button_hover_color=ACC_H)
+        self.clip_length.pack(side="left", padx=(7, 0))
+
+        times = ctk.CTkFrame(c, fg_color="transparent")
+        times.pack(fill="x", padx=16, pady=(0, 12))
+        self.start = ctk.CTkEntry(times, placeholder_text="Начало (необязательно)", height=36,
+            corner_radius=10, fg_color=CARD2, border_width=0, width=190)
+        self.end = ctk.CTkEntry(times, placeholder_text="Конец", height=36,
+            corner_radius=10, fg_color=CARD2, border_width=0, width=120)
+        self.start.pack(side="left"); self.end.pack(side="left", padx=7)
+        ctk.CTkCheckBox(c, text="AI-анализ речи — лучше находит яркие реплики",
+            variable=self.v_ai, fg_color=ACC, hover_color=ACC_H,
+            text_color=MUTE, font=self.FS).pack(anchor="w", padx=16, pady=(0, 5))
+        ctk.CTkCheckBox(c, text="Учитывать движение в кадре (медленнее)",
+            variable=self.v_motion, fg_color=ACC, hover_color=ACC_H,
+            text_color=MUTE, font=self.FS).pack(anchor="w", padx=16, pady=(0, 10))
+        actions = ctk.CTkFrame(c, fg_color="transparent")
+        actions.pack(fill="x", padx=16, pady=(0, 14))
+        self.b_dl = self.btn(actions, "Найти и смонтировать клипы", self.on_download,
+                             accent=True, height=42)
+        self.b_dl.pack(side="left", fill="x", expand=True)
+        self.busy_btns.append(self.b_dl)
+        self.btn(actions, "Открыть файл", self.on_open_file, height=42, width=120).pack(side="left", padx=(8, 0))
+
+        c2 = self.card(p, "Кадр стрима — настройка вебки и рекламы")
+        ctk.CTkLabel(c2, text="Перетащи рамку на вебку. Для размытия рекламы включи переключатель и выдели её область.",
+            font=self.FS, text_color=MUTE, wraplength=520).pack(anchor="w", padx=16, pady=(0, 5))
         self.canvas = tk.Canvas(c2, width=540, height=270, bg="#080B13", highlightthickness=0)
-        self.canvas.pack(padx=18, pady=8, anchor="w")
+        self.canvas.pack(padx=16, pady=8, anchor="w")
         self.canvas.bind("<ButtonPress-1>", self._cs)
         self.canvas.bind("<B1-Motion>", self._cm)
         f = ctk.CTkFrame(c2, fg_color="transparent")
-        f.pack(fill="x", padx=18, pady=(0, 14))
-        ctk.CTkLabel(f, text="Кадр на секунде", font=self.F, text_color=MUTE).pack(side="left")
-        self.t_frame = ctk.CTkEntry(f, width=70, height=34, fg_color=CARD2, border_width=0)
-        self.t_frame.insert(0, "60")
-        self.t_frame.pack(side="left", padx=8)
+        f.pack(fill="x", padx=16, pady=(0, 12))
+        ctk.CTkLabel(f, text="Кадр на секунде", font=self.FS, text_color=MUTE).pack(side="left")
+        self.t_frame = ctk.CTkEntry(f, width=66, height=34, fg_color=CARD2, border_width=0)
+        self.t_frame.insert(0, "60"); self.t_frame.pack(side="left", padx=7)
         self.btn(f, "Обновить кадр", self.show_frame, height=34).pack(side="left")
-        self.b_ad_select = self.btn(f, "Выделить рекламу на кадре", self.start_ad_selection, height=34)
-        self.b_ad_select.pack(side="left", padx=8)
-        ctk.CTkLabel(c2, text="Выдели рекламный блок прямоугольником на кадре. Он будет размыт в готовых клипах.", font=self.FS, text_color=MUTE, wraplength=520).pack(anchor="w", padx=18, pady=(0, 8))
+        self.b_ad_select = self.btn(f, "Выделить рекламу", self.start_ad_selection, height=34)
+        self.b_ad_select.pack(side="left", padx=7)
         self.switch_row(c2, "Размывать выбранную область рекламы", self.v_blur_ads, self._changed)
         self.switch_row(c2, "Заглушать мат в речи", self.v_censor_profanity, self._changed)
-
-
 
     # ---------- страница: оформление
     def _page_design(self, p):
