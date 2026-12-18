@@ -926,10 +926,19 @@ class App(ctk.CTk):
         ctk.CTkLabel(c, text="Разрешение исходного скачивания и компоновка вертикального клипа.",
                      font=self.FS, text_color=MUTE).pack(anchor="w", padx=18, pady=(0, 6))
         f = self.row(c, "Разрешение")
-        # Отдельный контрол связан с основным меню разрешения.
-        self.general_height = ctk.CTkOptionMenu(f, values=["480", "720", "1080"], width=120, height=36,
-            fg_color=CARD2, button_color=CARD2, command=lambda v: self.height.set(v))
-        self.general_height.set(self.height.get()); self.general_height.pack(side="left")
+        # Инициализируем общее значение заранее: порядок построения панелей
+        # может отличаться в разных сборках, поэтому не обращаемся к отсутствующему атрибуту.
+        if not hasattr(self, "height"):
+            self.height = ctk.CTkOptionMenu(f, values=["480", "720", "1080"], width=120, height=36,
+                fg_color=CARD2, button_color=ACC)
+            self.height.set("720")
+            self.height.pack(side="left")
+            self.general_height = self.height
+        else:
+            self.general_height = ctk.CTkOptionMenu(f, values=["480", "720", "1080"], width=120, height=36,
+                fg_color=CARD2, button_color=CARD2, command=lambda v: self.height.set(v))
+            self.general_height.set(self.height.get())
+            self.general_height.pack(side="left")
         f = self.row(c, "Компоновка видео")
         ctk.CTkSegmentedButton(f, values=["Один клип на весь экран", "Два видео сверху и снизу"],
             variable=self.v_layout, selected_color=ACC, selected_hover_color=ACC_H,
