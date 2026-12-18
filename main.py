@@ -361,6 +361,12 @@ class App(ctk.CTk):
         self.pages = {"search": (host, inner)}
         self._page_search(inner)
 
+        results = self.card(inner, "Найденные моменты и готовые клипы")
+        self.mlist = ctk.CTkFrame(results, fg_color="transparent")
+        self.mlist.pack(fill="x", padx=10, pady=(0, 10))
+        ctk.CTkLabel(self.mlist, text="Здесь появятся найденные фрагменты. После обработки можно выбрать ролики и открыть их.",
+                     font=self.FS, text_color=MUTE).pack(anchor="w", padx=8, pady=14)
+
         # Правая колонка — отдельный предпросмотр, не участвует в прокрутке центра.
         prev = ctk.CTkFrame(self, fg_color="#17121A", corner_radius=0)
         prev.grid(row=1, column=2, sticky="nsew")
