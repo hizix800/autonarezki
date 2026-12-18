@@ -291,45 +291,19 @@ class App(ctk.CTk):
         ctk.CTkLabel(settings, text="НАСТРОЙКИ КЛИПА", font=self.FB,
                      text_color=TXT).pack(anchor="w", padx=9, pady=(8, 12))
 
-        c = self.card(settings, "Количество и длина")
-        f = self.row(c, "Клипов", w=86)
-        self.n_clips = ctk.CTkOptionMenu(f, values=[str(i) for i in (1,2,3,4,5,6,8,10,15,20)],
-            width=86, height=32, fg_color=CARD2, button_color=ACC, button_hover_color=ACC_H)
-        self.n_clips.set("10")
-        self.n_clips.pack(side="right")
-        f = self.row(c, "Длина, сек", w=86)
-        self.sec = tk.StringVar(value="32")
-        ctk.CTkEntry(f, textvariable=self.sec, width=86, height=32,
-                     fg_color=CARD2, border_width=0).pack(side="right")
-        self.switch_row(c, "Не повторять моменты", tk.BooleanVar(value=True))
+        c = self.card(settings, "Параметры поиска")
         self.switch_row(c, "AI-анализ речи", self.v_ai)
         self.switch_row(c, "Учитывать движение", self.v_motion)
-
-        c = self.card(settings, "Что искать")
-        ctk.CTkLabel(c, text="Приоритеты анализа", font=self.FS,
-                     text_color=MUTE).pack(anchor="w", padx=14, pady=(0, 7))
-        self.search_weights = {}
-        for label, value in (("Выстрелы",8),("Смех",7),("Чат",6),("Крики",0),
-                             ("Удары",0),("Громкость",3),("Восклицания",0)):
-            f = ctk.CTkFrame(c, fg_color="transparent")
-            f.pack(fill="x", padx=12, pady=2)
-            ctk.CTkLabel(f, text=label, width=92, anchor="w",
-                         font=self.FS, text_color=TXT).pack(side="left")
-            val = ctk.CTkLabel(f, text=str(value), width=20, font=self.FS,
-                               text_color=ACC)
-            val.pack(side="right")
-            scale = ctk.CTkSlider(f, from_=0, to=10, number_of_steps=10,
-                height=14, progress_color=ACC, button_color=ACC,
-                button_hover_color=ACC_H, fg_color=CARD2,
-                command=lambda v, label=label, out=val: out.configure(text=str(int(float(v)))))
-            scale.set(value); scale.pack(side="left", fill="x", expand=True, padx=7)
-            self.search_weights[label] = scale
+        self.switch_row(c, "Субтитры", self.v_auto_subs, self._changed)
+        self.switch_row(c, "Закрывать мат", self.v_censor_profanity, self._changed)
+        self.switch_row(c, "Размывать рекламу", self.v_blur_ads, self._changed)
 
         c = self.card(settings, "Кадр и веб-камера")
-        ctk.CTkSegmentedButton(c, values=["С вебкой", "Без вебки", "Весь кадр"],
-            selected_color=ACC, selected_hover_color=ACC_H,
-            unselected_color=CARD2, fg_color=CARD2,
-            command=lambda v: self.v_cam.set("Без вебки" if v == "Без вебки" else "Снизу справа (стрима)")).pack(fill="x", padx=12, pady=(0, 8))
+        f = self.row(c, "Положение", w=86)
+        ctk.CTkOptionMenu(f, values=list(POSITIONS), variable=self.v_cam,
+            width=145, height=30, fg_color=CARD2, button_color=ACC,
+            command=lambda _v: self._changed()).pack(side="right")
+
         f = self.row(c, "Разрешение", w=86)
         self.height = ctk.CTkOptionMenu(f, values=["480","720","1080"], width=86,
             height=32, fg_color=CARD2, button_color=ACC)
@@ -645,14 +619,6 @@ class App(ctk.CTk):
         self.end = ctk.CTkEntry(f, placeholder_text="До", width=110, height=38, corner_radius=10, fg_color=CARD2, border_width=0)
         self.start.pack(side="left")
         self.end.pack(side="left", padx=8)
-        self.height = ctk.CTkOptionMenu(f, values=["480", "720", "1080"], width=82, height=38, fg_color=CARD2, button_color=ACC, button_hover_color=ACC_H)
-        self.height.set("720")
-        self.height.pack(side="left", padx=(0, 10))
-        ctk.CTkLabel(f, text="Клипов:", font=self.FS, text_color=MUTE).pack(side="left", padx=(0, 5))
-        self.n_clips = ctk.CTkOptionMenu(f, values=[str(i) for i in (1, 2, 3, 4, 5, 6, 8, 10, 15, 20)], width=66, height=38, fg_color=CARD2, button_color=ACC, button_hover_color=ACC_H)
-        self.n_clips.set("5")
-        self.n_clips.pack(side="left")
-        self.sec = tk.StringVar(value="45")
         self.b_dl = self.btn(f, "Найти и смонтировать", self.on_download, accent=True)
         self.b_dl.pack(side="right")
         self.busy_btns.append(self.b_dl)
